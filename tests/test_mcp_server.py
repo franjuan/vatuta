@@ -211,6 +211,9 @@ def test_build_docker_mcp_params_env_passthrough(monkeypatch: pytest.MonkeyPatch
     idx = args.index("-e")
     assert args[idx + 1] == "TEST_PASSTHROUGH_VAR"
     assert "NON_EXISTENT_VAR" not in args
+    assert params.env is not None
+    assert params.env["TEST_PASSTHROUGH_VAR"] == "secret_token_val"
+    assert "NON_EXISTENT_VAR" not in params.env
 
 
 def test_build_docker_mcp_params_args_env_expansion(monkeypatch: pytest.MonkeyPatch) -> None:

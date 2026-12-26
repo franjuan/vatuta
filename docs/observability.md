@@ -91,6 +91,22 @@ Vatuta captures standardized Prometheus metrics across all configured LLM provid
   - **Description**: Cumulative count of executed LLM calls.
   - **Labels**: `provider`, `role`, `model`, `status` (`success`, `failure`)
 
+## Policy Engine & DSPy Signature Metrics
+
+The Policy Checker (`src/metrics/policy_metrics.py`) exports Prometheus metrics for control runs and per-signature
+DSPy calls:
+
+- **`policy_control_runs_total`** (Counter) — Labels: `control_id`, `status`
+- **`policy_control_duration_seconds`** (Histogram) — Labels: `control_id`
+- **`policy_control_errors_total`** (Counter) — Labels: `control_id`, `code`
+- **`policy_model_tokens_total`** (Counter) — Labels: `model`, `kind`
+- **`policy_llm_calls_total`** (Counter) — Labels: `signature`, `model`, `status` (`ok`, `error`)
+- **`policy_llm_duration_seconds`** (Histogram) — Labels: `signature`, `model`, `status`
+- **`policy_llm_tokens_total`** (Counter) — Labels: `signature`, `model`, `kind` (`prompt_tokens`,
+  `completion_tokens`)
+- **`policy_llm_validation_errors_total`** (Counter) — Labels: `signature`, `error_code`
+- **`policy_creation_attempts`** (Histogram) — Labels: `outcome` (`ok`, `error`)
+
 ## Usage & Best Practices
 
 1. **Monitor `ingest_chunk_token_budget_ratio`**: This is your primary metric for ingestion health.

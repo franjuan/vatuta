@@ -2,9 +2,19 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 from src.utils.logging_config import LoggerWriter, setup_logging
+
+
+def test_policy_logs_use_stderr(capsys: Any) -> None:
+    """Policy diagnostics must not contaminate JSON on stdout."""
+    setup_logging(config_path="config/logging.yaml", policy=True)
+    logging.getLogger("src.policy.test").info("policy diagnostic")
+    captured = capsys.readouterr()
+    assert "policy diagnostic" in captured.err
+    assert "policy diagnostic" not in captured.out
 
 
 def test_logger_writer_single_line() -> None:

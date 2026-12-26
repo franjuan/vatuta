@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.mcp.config import MCPContainerConfig
+from src.policy.config import PolicyConfig
 from src.sources.confluence import ConfluenceConfig
 from src.sources.jira_source import JiraConfig
 from src.sources.slack import SlackConfig
@@ -22,11 +23,14 @@ class LLMBackendConfig(BaseModel):
         ...,
         description="LiteLLM model identifier in 'provider/model_name' format (e.g. 'gemini/gemini-2.5-flash')",
     )
-    temperature: float = Field(
-        default=0.2,
+    temperature: Optional[float] = Field(
+        default=None,
         ge=0.0,
         le=2.0,
-        description="Sampling temperature for text generation",
+        description=(
+            "Optional sampling temperature. Omit it for models that deprecate sampling parameters "
+            "(Gemini 3.6+); it is then not sent to the provider."
+        ),
     )
     max_tokens: Optional[int] = Field(
         default=800,
@@ -163,6 +167,7 @@ class VatutaConfig(BaseModel):
     sources: SourcesConfig
     entities_manager: EntityManagerConfig = Field(default_factory=EntityManagerConfig)
     mcp_servers: Dict[str, MCPContainerConfig] = Field(default_factory=dict)
+    policy: PolicyConfig = Field(default_factory=PolicyConfig, description="Policy validation engine settings")
 
 
 class ConfigLoader:

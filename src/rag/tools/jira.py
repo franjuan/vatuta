@@ -43,7 +43,8 @@ class JiraTicketTool(AgentTool):
             manager: Qdrant document manager used to fetch matching documents.
             **kwargs: Additional keyword arguments forwarded to BaseTool.
         """
-        super().__init__(sources=sources, manager=manager, **kwargs)
+        options: Dict[str, Any] = {"sources": sources, "manager": manager, **kwargs}
+        super().__init__(**options)
 
     def _run(self, ticket_ids: List[str]) -> List[Document]:
         """Fetch documents for the given Jira ticket keys across all Jira sources.

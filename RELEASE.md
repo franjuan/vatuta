@@ -2,6 +2,34 @@
 
 All notable changes to the Vatuta project are documented in this file.
 
+## [Unreleased]
+
+### Security
+
+- Updated `transformers` from `5.22.2` to `5.27.1` to address CVE-2026-145808.
+- Raised the `fastembed` constraint to `^0.10` and updated `langchain-huggingface` to `1.3.0` and `litellm` to
+  `1.115.1` to allow the upgrade to `huggingface-hub` `2.8.0` and Transformers `5.27.1`.
+
+### Changed
+
+- Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3` and LangGraph to `1.3.6`.
+
+---
+
+## [0.7.0] - 2026-11-22
+
+### Added
+
+- **Policy Checker**: Create, query, and execute file-based controls through the CLI and the Vatuta policy skill.
+- **Diagnostics**: Persist redacted construction and execution traces, record policy metrics, and report control status.
+- **Evidence Safeguards**: Validate read-only MCP profiles, evidence completeness, and bounded rule expressions.
+
+### Changed
+
+- Policy commands initialize only the providers needed for the requested operation.
+
+---
+
 ## [0.6.0] - 2026-11-08
 
 ### Removed

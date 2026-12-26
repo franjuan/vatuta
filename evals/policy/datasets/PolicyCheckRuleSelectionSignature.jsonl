@@ -1,0 +1,2 @@
+{"split": "train", "inputs": {"prompt": "Check GitLab MR approvals for acme/billing", "observations": [{"controls": [{"file": "gl-mr-approval.yaml", "id": "gl-mr-approval", "description": "MR approvals"}], "errors": []}]}, "gold": {"expected_control_ids": ["gl-mr-approval"]}}
+{"split": "val", "inputs": {"prompt": "Check Linear assignee rules for ENG", "observations": [{"controls": [{"file": "linear-assignee.yaml", "id": "linear-assignee", "description": "Linear Done assignee"}], "errors": []}]}, "gold": {"expected_control_ids": ["linear-assignee"]}}

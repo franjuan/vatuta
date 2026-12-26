@@ -13,6 +13,11 @@ handlers:
     rich_tracebacks: true
     tracebacks_show_locals: false
     log_time_format: "[%X]"
+  policy_stderr:
+    class: logging.StreamHandler
+    level: DEBUG
+    formatter: standard
+    stream: ext://sys.stderr
 
 root:
   level: INFO
@@ -25,6 +30,11 @@ loggers:
 
   src.rag.agent:
     level: DEBUG
+
+  src.policy:
+    level: INFO
+    handlers: [policy_stderr]
+    propagate: false
 
   qdrant_client:
     level: WARNING

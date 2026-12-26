@@ -28,8 +28,8 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
     `policy_id`, optional descriptive `construction_context`, optional `tags: list[str]`, and optional nonnegative
     `trial_attempts`. The CLI can read a UTF-8 plain-text/Markdown file and supply its contents through the same
     request.
-  - `ControlDefinition` includes `tags: list[str]` and `test_cases: ControlTestCases` (`selection_tests` and
-    `criterion_tests`).
+  - `ControlDefinition` includes `tags: list[str]` and `test_cases: ControlTestCases` with
+    completeness, selection, and criterion tests.
   - `PolicyService.create` returns `{invocation_id, controls: list[ControlDefinition], errors}` with structured
     `ControlDefinition` objects directly. The client may serialize each control to `<id>.yaml` in
     `policy.controls_directory` (or `--output-dir`); managing that directory is not the service's responsibility.
@@ -42,9 +42,8 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
     `parameters`, including error/inapplicable results under both filters. Trace-only attribution is insufficient.
   - Remove `policy_parameters` as a service/MCP operation.
 - **Step-by-Step Creation LLM Flow & Embedded Unit Tests**:
-  - **Step 0 (Pre-flight & Tool Catalog)**: Always use local `policy.evidence_profiles` (`arguments_schema` and
-    `contract_reference`). No MCP startup, connection, or tool discovery occurs before Phase A succeeds. Zero attempts
-    never contacts MCP; enabled trials discover and validate live `inputSchema` in Phase B before evidence calls.
+  - **Step 0 (Pre-flight & Tool Catalog)** — Use exact tool names from local `policy.evidence_tools`. Phase A
+    runs locally. When trials are enabled, Phase B discovers and validates live `inputSchema` before evidence calls.
   - **Step 1 (Policy Decomposition)**: Decompose `policy_text` into atomic normative rules (failing with
     `NO_NORMATIVE_RULES` when zero normative rules are extracted). Split conditions into separate rules whenever they
     can fail independently and a user wants to know which condition failed, or whenever the policy author would consider
@@ -62,13 +61,14 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
     1. **Scalable Source Exploration (Step 2.2, when `trial_attempts > 0`)**: Fetch declared evidence once in memory
        (cached per rule by `(server, tool, resolved_arguments)`) and allow up to `policy.discovery_max_queries`
        (default `5`) exploratory JSONata queries over `{"evidence": ..., "parameters": ...}`, truncating outputs to
-       `policy.discovery_max_output_bytes` (default `4096` bytes + `[TRUNCATED]`), returning query errors or `missing`
+       `policy.discovery_max_output_bytes` (default `4096` bytes, including `[TRUNCATED]`), returning errors or `missing`
        outcomes as observations, and closing the loop early when `done=True`.
     2. **Selection & `selection_tests` (Step 2.3)**: Can declare additional parameters; generates `selection` and
        `selection_tests` (normalizing single-object JSONata output to `[obj]`, requiring non-whitespace
        `id`/`descriptive_id`, rejecting duplicate subject `id`s with `DUPLICATE_SUBJECT_ID`, and resolving test
        parameters with `1. test_case.parameters` -> `2. default` -> `3. construction_value` priority); validates against
-       `selection_tests` (mandatory) and live evidence (when `trial_attempts > 0`).
+       `selection_tests` and live evidence when trials are enabled. Generate `complete_when`, optional trace
+       paths, and embedded completeness cases per declaration. Check completeness before live selection.
     3. **Criterion & `criterion_tests` (Step 2.4)**: Can declare additional parameters; generates `criterion` and
        `criterion_tests`; validates against `criterion_tests` (mandatory, using CEL for `deterministic` and singleton
        `SemanticCriterionSignature` LLM calls with `{{parameters.<name>}}` template substitution in `condition` for
@@ -77,6 +77,7 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
        re-executes from Step 2.1 carrying the full accumulated context and errors from all prior stages, reusing cached
        in-memory MCP evidence whenever `evidence` bindings are unchanged. If any rule fails definitively after its
        attempts, Phase B aborts immediately (**Fail-Fast**). Persist `test_cases` inside `ControlDefinition`.
+       Offline GEPA prompt compilation is governed by [ADR-020](adr-020-dspy-prompt-optimization.md).
 - **Client-Side Local Controls, Filtering/Projection Tool, Guided 2-Step Check Flow, and Execution Semantics**:
   - The client stores and reads YAML control files in configurable `policy.controls_directory` (default
     `data/controls`, overridable via `--controls-dir`).
@@ -117,7 +118,7 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
   - On execution trace-write failure, preserve calculated results, append global `TRACE_WRITE_FAILED` at stage `trace`,
     and return CLI exit `1`. This diagnostic error does not change subject states or control outcomes.
 - **Standalone Optional Demo**:
-  - Supply a complete configuration template with required general sections, explicit LLM bindings, MCP profiles,
+  - Supply a complete configuration template with required general sections, explicit LLM bindings, the evidence tool catalog,
     and control/trace paths. Reproduction does not depend on a personal configuration or implicit YAML merging.
     Document placeholders and keep credentials in `.env`; demo execution remains outside production and CI.
 
@@ -143,11 +144,11 @@ This decision and the current specification take precedence over incompatible ea
 | ADR-010 | Versioning, document comparison hashes, and history are outside current scope. |
 | ADR-011 | Keep creation/execution separation; remove maintenance and model-free-only execution. |
 | ADR-012 | Keep YAML, MCP evidence, JSONata, and deterministic CEL; allow declared LLM criteria under ADR-018. |
-| ADR-013, ADR-017 | Keep evidence and error contracts; remove the unavailable-source invocation-abort exception. |
+| ADR-013, ADR-017 | Keep evidence and error contracts; stop on required MCP server unavailability with partial results. |
 | ADR-014 | Subject-selection and result contracts remain applicable. |
 | ADR-015 | Keep policy authority and complete creation; remove managed regeneration, review, and comparison. |
 | ADR-016 | Superseded: no immutable revision, historical retrieval, comparison, or restoration workflow. |
-| ADR-018 | Keep declared semantic evaluation; singleton calls replace batching; lifecycle/source-abort text is historical. |
+| ADR-018 | Keep declared semantic evaluation; singleton calls replace batching; older lifecycle text is historical. |
 
 Earlier interview answers are decision history, not a second current specification. Retired requirements FR-028
 through FR-031 and FR-033 must not become implementation tasks. FR-016 and FR-020 were already absent. Existing
@@ -159,7 +160,7 @@ through FR-047.
 - `PolicyService` is completely stateless and file-system-free for controls, accepting and returning Pydantic
   `ControlDefinition` objects that map directly to future MCP tool schemas.
 - Creation scales to large evidence responses via bounded JSONata exploration and produces controls with embedded,
-  verified unit tests (`selection_tests` and `criterion_tests`).
+  verified completeness, selection, and criterion tests.
 - Shared parameters across rules of the same policy are consistently named via the incremental
   `SharedParameterCatalog`.
 - `vatuta policy check "<prompt>"` uses a predictable 2-step LLM pipeline backed by the client's local

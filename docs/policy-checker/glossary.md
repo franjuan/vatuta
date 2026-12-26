@@ -19,7 +19,7 @@
   runtime defaults.
 - **Control (`ControlDefinition`)**: An identifiable structured definition (and client-saved YAML file) declaring `id`,
   `description`, `tags`, `source` provenance, `parameters`, `evidence`, `selection`, `criterion` with an explicit
-  deterministic or LLM evaluation mode, `test_cases` (`selection_tests` and `criterion_tests`), and `creation_check`.
+  deterministic or LLM evaluation mode, `test_cases` (completeness, selection, and criterion), and `creation_check`.
 - **Control ID**: Deterministic kebab-case slug (`f"{policy_id}-{rule_id}"`, or `rule_id` if already prefixed with
   `f"{policy_id}-"`, deduplicated within creation output) used to attribute a control's definition and results. Within
   a single `execute` invocation, supplied `ControlDefinition` IDs must be unique. No identity matching across separate
@@ -74,6 +74,8 @@
   supplied value or applicable default, a required parameter is missing.
 - **Resolved Parameter Value**: The explicit invocation value or applicable declared default used in execution.
   It must satisfy the declaration, configured scope, and permissions.
+- **Scoped Control Query**: A local search that intersects explicit files and glob patterns before loading YAML.
+  Metadata filters apply after validation; selected duplicate IDs fail, while unselected files are not opened.
 - **Merged Parameters (`merged_parameters`)**: Deterministic aggregation of shared parameters across controls matched
   by the client's filtering and projection tool when `include_merged_parameters=True` (default). Reports parameter
   schemas, effective required/default status, referencing `control_id`s, and declaration conflicts without model or
@@ -87,16 +89,15 @@
 - **Invocation Validation (`Stage E0`)**: Checks the complete supplied `ControlDefinition` list (nonempty, unique `id`s)
   and declared shared parameters (`value_schema` and required parameter presence) before evidence acquisition. Missing
   mandatory values reject the whole invocation, identifying every missing input, meaning, and affected `control_id`.
-  Incompatible same-name declarations are explicit input errors. Per-control evidence profile, allowlist,
-  `arguments_schema`, `inputSchema`, and expression errors are isolated per control in `Stages E1–E3`.
+  Incompatible same-name declarations are explicit input errors. Per-control authorization, live
+  `inputSchema`, completeness, and expression errors are isolated per control in `Stages E1–E3`.
 
 ## Evidence, Selection, and Evaluation
 
-- **Creation Tool Catalog**: Step 0 always uses local `policy.evidence_profiles` (`arguments_schema` and
-  `contract_reference`). No MCP connection, `list_tools`, or server/container start occurs before the all-rules Phase A
-  sweep succeeds, including its required construction-context gate. With `trial_attempts == 0`, creation never accesses
-  MCP. With enabled trials, Phase B discovers tools and validates their `inputSchema` before evidence calls.
-- **Evidence Declaration**: A configured MCP server/tool call, evidence identifier, and explicit invocation arguments.
+- **Creation Tool Catalog** — Step 0 uses exact local `policy.evidence_tools` names authorized by the server.
+  Phase A checks required construction inputs for every rule. With live trials enabled, Phase B connects
+  to MCP, discovers tools, and validates their `inputSchema` before evidence calls.
+- **Evidence Declaration**: An MCP call with argument bindings, a completeness rule, and optional trace paths.
   Calls do not depend on evidence or control results. Connection settings and credentials stay outside controls. Within
   a single `PolicyService.execute` invocation, started `MCPServer` containers remain alive across controls and valid
   responses are cached in memory by exact `(server, tool, resolved_arguments)`. If any evidence declaration in a control
@@ -125,6 +126,12 @@
 - **Semantic Criterion**: A criterion requiring meaning-based judgment that cannot be resolved deterministically.
   Creation records the semantic condition (supporting optional `{{parameters.<name>}}` template placeholders), mode, and
   insufficiency reason; execution renders the template with resolved parameters and evaluates 1 subject per LLM call.
+- **Compiled DSPy Program (`PolicyProgramRegistry`)**: A static JSON artifact saved from offline GEPA optimization
+  under `src/policy/compiled/` (or `policy.compiled_prompts_dir`), loaded deterministically at runtime.
+- **Prompt Version (`prompt_version`)**: Traceability identifier on each `llm_calls` entry (`"baseline"` or
+  `"compiled:<sha256>"`) paired with `demo_count`, `call_id`, and downstream `validation` outcome.
+- **Evaluation Snapshot (`policy.capture_eval_dir`)**: Opt-in sanitized snapshot (`evidence`, `tool_metadata`,
+  `parameters`) persisted during authoring for offline DSPy replay without live MCP servers.
 - **Determinism**: Equivalent deterministic results for fixed control definitions, resolved inputs, and source
   responses. It does not promise unchanged sources or identical live LLM judgments between invocations.
 
@@ -141,7 +148,7 @@
   -> `criterion` + `criterion_tests`). Returns structured `ControlDefinition` objects; the client may save new YAML
   files.
 - **Creation-Time Trial**: A test execution in the control's declared mode against live evidence when
-  `trial_attempts > 0`, alongside mandatory synthetic `selection_tests` and `criterion_tests` unit tests (which always
+  `trial_attempts > 0`, alongside mandatory completeness, selection, and criterion tests (which always
   run, even when `trial_attempts == 0`). Explicit request `trial_attempts` overrides deployment setting
   `policy.trial_attempts` for one creation; when omitted, use deployment configuration, default one. One attempt has no
   repair retry; zero skips live source trials while keeping mandatory structural, permission, and synthetic unit-test
@@ -205,7 +212,8 @@ current scope. Earlier references to these concepts describe superseded decision
 
 The earlier `INSUFFICIENT_EVIDENCE` state, evidence-coverage/compliance percentage formulas, automatic prerequisites,
 and RASE runtime decomposition remain retired. Semantic uncertainty or technical failure is ERROR, not automatic
-non-compliance. The earlier absolute model prohibition and unavailable-source invocation-abort rule are superseded.
+non-compliance. The earlier absolute model prohibition is superseded. Required MCP server unavailability stops the
+invocation while preserving controls that already completed; an individual tool error remains control-local.
 
 ## Decision Records
 

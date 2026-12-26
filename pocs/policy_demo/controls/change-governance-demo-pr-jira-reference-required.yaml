@@ -1,0 +1,267 @@
+id: change-governance-demo-pr-jira-reference-required
+description: Every open non-draft pull request in the repository must reference a
+  valid Jira issue key from the project in its title or description.
+tags:
+- blog-demo
+- github
+- pull-request
+- jira
+- traceability
+source:
+  policy: change-governance-demo
+  rule: pr-jira-reference-required
+  excerpt: Every open non-draft pull request in the repository must reference a valid
+    Jira issue key from the project (such as `PAY-123`) in its title or description
+parameters:
+  github_pull_requests_query:
+    description: GitHub search query to retrieve open, non-draft pull requests for
+      the repository.
+    required: true
+    value_schema:
+      type: string
+    construction_value: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+  jira_jql_query:
+    description: JQL query to retrieve issues from the Jira project.
+    required: true
+    value_schema:
+      type: string
+    construction_value: project = PAY
+evidence:
+- name: open_pull_requests
+  server: github
+  tool: search_pull_requests
+  arguments:
+    query:
+      parameter: github_pull_requests_query
+  complete_when: $not($exists(response.error)) and $exists(arguments.query) and $length($trim(arguments.query))
+    > 0 and ($type(data) = "array" or $type(data.items) = "array")
+- name: jira_project_issues
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      parameter: jira_jql_query
+  complete_when: $not($exists(response.error)) and $exists(arguments.jql) and $length($trim(arguments.jql))
+    > 0 and ($type(data.issues) = "array" or $type(data) = "array")
+selection: "(\n  $valid_keys := [\n    $type(evidence.jira_project_issues.issues)\
+  \ = \"array\"\n      ? evidence.jira_project_issues.issues.key\n      : ($type(evidence.jira_project_issues)\
+  \ = \"array\" ? evidence.jira_project_issues.key : [])\n  ];\n  $prs := $type(evidence.open_pull_requests.items)\
+  \ = \"array\"\n    ? evidence.open_pull_requests.items\n    : ($type(evidence.open_pull_requests)\
+  \ = \"array\" ? evidence.open_pull_requests : []);\n\n  [ $prs[state = \"open\"\
+  \ and draft != true].{\n    \"id\": $string(number),\n    \"descriptive_id\": \"\
+  PR #\" & $string(number) & \": \" & title,\n    \"number\": number,\n    \"title\"\
+  : title,\n    \"body\": body,\n    \"valid_jira_keys\": $valid_keys\n  } ]\n)"
+criterion:
+  mode: deterministic
+  expression: subject.valid_jira_keys.exists(key, (has(subject.title) && subject.title.contains(key))
+    || (has(subject.body) && subject.body != null && subject.body.contains(key)))
+  violation_message: Open pull request does not reference a valid Jira issue key in
+    its title or description.
+test_cases:
+  completeness_tests:
+  - description: open_pull_requests is complete with valid query and array results
+    evidence: open_pull_requests
+    context:
+      data:
+      - number: 101
+        title: PAY-12 Add feature
+        state: open
+        draft: false
+      arguments:
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: true
+  - description: open_pull_requests is incomplete when response contains an error
+    evidence: open_pull_requests
+    context:
+      data: null
+      arguments:
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response:
+        error: Rate limit exceeded
+    expected_complete: false
+  - description: open_pull_requests is incomplete when data is not an array or items
+      array
+    evidence: open_pull_requests
+    context:
+      data: null
+      arguments:
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: false
+  - description: jira_project_issues is complete with valid jql and issues array
+    evidence: jira_project_issues
+    context:
+      data:
+        issues:
+        - key: PAY-12
+        - key: PAY-34
+      arguments:
+        jql: project = PAY
+      response: {}
+    expected_complete: true
+  - description: jira_project_issues is incomplete when jql argument is missing
+    evidence: jira_project_issues
+    context:
+      data:
+        issues: []
+      arguments: {}
+      response: {}
+    expected_complete: false
+  - description: jira_project_issues is incomplete when response contains an error
+    evidence: jira_project_issues
+    context:
+      data: null
+      arguments:
+        jql: project = PAY
+      response:
+        error: Project 'PAY' does not exist
+    expected_complete: false
+  selection_tests:
+  - description: Open non-draft pull requests are selected with valid Jira issue keys
+      from project
+    mock_evidence:
+      open_pull_requests:
+      - number: 101
+        title: PAY-12 Fix payment gateway retry logic
+        body: Implements backoff for failed charges.
+        state: open
+        draft: false
+      - number: 102
+        title: Update billing webhook handler
+        body: See PAY-34 for requirements and acceptance criteria.
+        state: open
+        draft: false
+      jira_project_issues:
+        issues:
+        - key: PAY-12
+        - key: PAY-34
+        - key: PAY-56
+    parameters:
+      github_pull_requests_query: repo:franjuan/vatuta-payments-demo is:pr is:open
+        draft:false
+      jira_jql_query: project = PAY
+    expected_subjects:
+    - id: '101'
+      descriptive_id: 'PR #101: PAY-12 Fix payment gateway retry logic'
+      number: 101
+      title: PAY-12 Fix payment gateway retry logic
+      body: Implements backoff for failed charges.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    - id: '102'
+      descriptive_id: 'PR #102: Update billing webhook handler'
+      number: 102
+      title: Update billing webhook handler
+      body: See PAY-34 for requirements and acceptance criteria.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+  - description: Returns NOT_APPLICABLE when there are no open pull requests
+    mock_evidence:
+      open_pull_requests: []
+      jira_project_issues:
+        issues:
+        - key: PAY-12
+    parameters:
+      github_pull_requests_query: repo:franjuan/vatuta-payments-demo is:pr is:open
+        draft:false
+      jira_jql_query: project = PAY
+    expected_outcome: NOT_APPLICABLE
+  - description: Returns NOT_APPLICABLE when all pull requests are closed or draft
+    mock_evidence:
+      open_pull_requests:
+      - number: 103
+        title: PAY-12 Closed PR
+        body: Already merged.
+        state: closed
+        draft: false
+      - number: 104
+        title: PAY-34 Draft PR
+        body: WIP work.
+        state: open
+        draft: true
+      jira_project_issues:
+        issues:
+        - key: PAY-12
+    parameters:
+      github_pull_requests_query: repo:franjuan/vatuta-payments-demo is:pr is:open
+        draft:false
+      jira_jql_query: project = PAY
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: Compliant when pull request title references a valid Jira issue key
+    subject:
+      id: '101'
+      descriptive_id: 'PR #101: PAY-12 Fix payment gateway retry logic'
+      number: 101
+      title: PAY-12 Fix payment gateway retry logic
+      body: Implements backoff for failed charges.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: Compliant when pull request description references a valid Jira issue
+      key
+    subject:
+      id: '102'
+      descriptive_id: 'PR #102: Update billing webhook handler'
+      number: 102
+      title: Update billing webhook handler
+      body: See PAY-34 for requirements and acceptance criteria.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: Non-compliant when neither title nor body references a valid Jira
+      issue key
+    subject:
+      id: '105'
+      descriptive_id: 'PR #105: Fix typo in documentation'
+      number: 105
+      title: Fix typo in documentation
+      body: Corrected misspelled word in README.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    parameters: {}
+    expected_state: NON_COMPLIANT
+  - description: Non-compliant when body is null and title does not reference a valid
+      Jira issue key
+    subject:
+      id: '106'
+      descriptive_id: 'PR #106: Refactor auth service'
+      number: 106
+      title: Refactor auth service
+      body: null
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    parameters: {}
+    expected_state: NON_COMPLIANT
+  - description: Non-compliant when referenced Jira issue key does not belong to the
+      project
+    subject:
+      id: '107'
+      descriptive_id: 'PR #107: CORE-99 Update base dependencies'
+      number: 107
+      title: CORE-99 Update base dependencies
+      body: Upgrades shared libraries.
+      valid_jira_keys:
+      - PAY-12
+      - PAY-34
+      - PAY-56
+    parameters: {}
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true

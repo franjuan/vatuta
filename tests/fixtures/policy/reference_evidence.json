@@ -1,0 +1,54 @@
+{
+  "reference_prs": {
+    "complete": true,
+    "items": [
+      {
+        "number": 101,
+        "url": "https://example.test/pr/101",
+        "issue_key": "EXAMPLE-1"
+      },
+      {
+        "number": 102,
+        "url": "https://example.test/pr/102",
+        "issue_key": "EXAMPLE-2"
+      },
+      {
+        "number": 103,
+        "url": "https://example.test/pr/103",
+        "issue_key": null
+      }
+    ]
+  },
+  "reference_issues": {
+    "complete": true,
+    "items": [
+      {
+        "key": "EXAMPLE-1",
+        "status": "Approved"
+      },
+      {
+        "key": "EXAMPLE-2",
+        "status": "Pending"
+      }
+    ]
+  },
+  "issue_queries": {
+    "by_key": {
+      "key": "EXAMPLE-1"
+    },
+    "empty_project": {
+      "total": 0,
+      "items": [],
+      "next_page": null
+    },
+    "partial_project": {
+      "total": 2,
+      "items": [
+        {
+          "key": "EXAMPLE-1"
+        }
+      ],
+      "next_page": "page-2"
+    }
+  }
+}

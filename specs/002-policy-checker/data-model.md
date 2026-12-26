@@ -24,7 +24,7 @@
 | `evidence` | `list[EvidenceDeclaration]` | Non-empty list of independent MCP tool calls with unique `name`s in the control. |
 | `selection` | `str` | JSONata expression evaluated over `{evidence, parameters}`. |
 | `criterion` | `DeterministicCriterion \| SemanticCriterion` | Discriminated by `mode` (`"deterministic"` or `"llm"`). |
-| `test_cases` | `ControlTestCases` | Mandatory embedded unit tests (`selection_tests` and `criterion_tests`). |
+| `test_cases` | `ControlTestCases` | Embedded `completeness_tests`, `selection_tests`, and `criterion_tests`. |
 | `creation_check` | `CreationCheck` | `{trial: "skipped" \| "passed", criterion_executed: bool, outcome?: "NOT_APPLICABLE"}`. |
 
 - **Client YAML Persistence Rules**:
@@ -33,7 +33,13 @@
   - Pre-check all target `<id>.yaml` paths before writing any file: if any target exists, abort with
     `CONTROL_FILE_EXISTS` (Exit `1`) and write nothing. No overwrite mode or auto-renaming.
 
-## 2. ControlTestCases (`selection_tests` & `criterion_tests`)
+## 2. ControlTestCases
+
+- **Completeness cases (`completeness_tests`)**
+  - Fields are `description`, the `evidence` declaration name, a simulated JSONata `context` with `data`,
+    `arguments`, and `response`, and boolean `expected_complete`.
+  - Require complete and incomplete cases per declaration. Run them during creation with or without live trials.
+    Compare whether the result is strict boolean `true` with `expected_complete`.
 
 - **`SelectionTestCase`**:
   - `description: str`
@@ -124,25 +130,25 @@ Operates over the hierarchical folder tree under `policy.controls_directory` (`-
   - `ClientControlQueryResult`: `{controls: list[dict[str, Any] | ControlDefinition], merged_parameters?:
     list[MergedParameter], errors: list[ErrorDetail]}`.
 
-## 5. EvidenceDeclaration & EvidenceProfile
+## 5. EvidenceDeclaration & Tool Catalog
 
 - **`EvidenceDeclaration` (inside `ControlDefinition`)**:
   - `{name: str, server: str, tool: str, arguments: dict[str, ArgumentBinding]}`.
   - Each `ArgumentBinding` is either `{literal: <JSON>}` or `{parameter: <name>}` (whole-value binding, never both).
-- **`EvidenceProfile` (trusted deployment config in `vatuta.yaml` under `policy.evidence_profiles`)**:
-  - Keyed by `<server>.<tool>` in configuration, as in the [demo YAML](demo-plan.md):
-    - `contract_reference: str`
-    - `arguments_schema: dict[str, Any]` (JSON Schema restricting allowed arguments)
-    - `complete_when: str` (JSONata boolean expression over `{data, arguments, response}`)
-    - `trace_safe_text_paths: list[str]` (JSON Pointers to text values allowed in traces)
-    - `trace_redact_paths: list[str]` (JSON Pointers to values or subtrees to redact)
+  - Required `complete_when: str` is a JSONata expression over `{data, arguments, response}`.
+  - Optional `trace_safe_text_paths: list[str]` lists the visible text values when non-empty.
+  - Optional `trace_redact_paths: list[str]` lists values or subtrees to redact.
   - Both lists use RFC 6901 JSON Pointer, with explicit array indices and standard `~0` and `~1` escaping.
     The `*` segment is a literal key. Reject malformed pointers when validating the profile. A valid pointer
     with no target in a particular response has no effect.
   - Apply `trace_safe_text_paths` first, then `trace_redact_paths`. Redacting a subtree also hides any allowed
     values it contains. Credential and token redaction applies regardless of either list.
-  - Only strict boolean `True` from `complete_when` proves completeness (`False` -> incomplete `ERROR`; other/missing ->
-    unknown completeness `ERROR`).
+  - Empty or omitted lists retain evidence fields subject to credential and token redaction.
+  - Only strict boolean `true` from `complete_when` proves completeness. The MCP command handles pagination for
+    the requested scope. A partial response yields `EVIDENCE_INCOMPLETE`.
+- **Tool catalog** — `policy.evidence_tools` maps configured server names to exact read-only tool names.
+  Both this catalog and the server's `allowed_tools` must authorize the call. Live `inputSchema` validates the
+  resolved MCP arguments.
 
 ## 6. Criterion (`DeterministicCriterion` vs `SemanticCriterion`)
 
@@ -188,8 +194,8 @@ Operates over the hierarchical folder tree under `policy.controls_directory` (`-
 
 ### A. Creation Flow (`PolicyService.create`)
 
-1. **Step 0 (Pre-flight & Local Tool Catalog)**: Validate `policy_text`; build tool catalog from local
-   `policy.evidence_profiles` only (no MCP connection).
+1. **Step 0 (Pre-flight & Local Tool Catalog)** — Validate `policy_text` and build the local `policy.evidence_tools`
+   catalog without connecting to MCP.
 2. **Step 1 (Decomposition)**: Split policy into atomic rules (`NO_NORMATIVE_RULES` if zero); assign slug `id`s.
 3. **Step 2, Phase A (All-Rules Step 2.1 Sweep)**: Declare evidence & minimum parameters across `r_1..r_N` with
    `SharedParameterCatalog`. If `trial_attempts > 0`, collect and return all `MISSING_CONSTRUCTION_CONTEXT` errors at
@@ -198,8 +204,9 @@ Operates over the hierarchical folder tree under `policy.controls_directory` (`-
    - **Step 2.2 (`trial_attempts > 0`)**: Connect to MCP, validate live `inputSchema`, fetch evidence in memory, run up
      to `discovery_max_queries` (5) JSONata queries (truncated to `discovery_max_output_bytes`, 4096 bytes, early exit
      on `done=True`).
-   - **Step 2.3**: Build `selection` + `selection_tests`; normalize `{...}` to `[{...}]`; reject `DUPLICATE_SUBJECT_ID`;
-     run `selection_tests` (mandatory) + live selection (`trial_attempts > 0`).
+   - **Step 2.3** — Build `selection` and `selection_tests` alongside each evidence declaration's `complete_when`,
+     optional trace paths, and `completeness_tests`. Run both test groups. Check completeness before live selection
+     when `trial_attempts > 0`. Normalize `{...}` to `[{...}]` and reject `DUPLICATE_SUBJECT_ID`.
    - **Step 2.4**: Build `criterion` + `criterion_tests`; run `criterion_tests` (mandatory) + live criterion
      (`trial_attempts > 0`).
    - **Step 2.5**: Synthetic and live failures share the same attempt budget. When `trial_attempts > 1`, retry
@@ -228,8 +235,9 @@ A selection failure returns empty results and the pre-execution trace ID. It ski
 1. **Stage E0 (Whole-Request Pre-Flight)**: Check non-empty unique `controls`, shared parameter compatibility, required
    parameters present (`MISSING_PARAMETER`), and `value_schema` validation (`INVALID_PARAMETER_VALUE`).
 2. **Stage E1 (Per-Control Evidence)**: Reuse started MCP containers and exact `(server, tool, resolved_arguments)`
-   cache across controls. Validate profile, allowlist, schemas, response JSON, and `complete_when == True`. Fail the
-   affected control on a tool response or validation error. On required server unavailability, stop work and
+   response cache across controls. Check authorization, live `inputSchema`, and response JSON. Evaluate
+   `complete_when` for each declaration, including cache hits. Fail the affected control on a tool response
+   or validation error. On required server unavailability, stop work and
    send completed results and global `MCP_SERVER_UNAVAILABLE` to E4.
 3. **Stage E2 (Per-Control Selection)**: Run JSONata in existence envelope. Empty -> `NOT_APPLICABLE`; root `null` ->
    `ERROR`. Validate non-whitespace `id`/`descriptive_id`. Unique valid `id`s proceed to Stage E3; `INVALID_SUBJECT` and
@@ -251,4 +259,7 @@ A selection failure returns empty results and the pre-execution trace ID. It ski
 - `check_max_filter_queries: int = 3`
 - `check_max_output_bytes: int = 4096`
 - `trace_directory: str = "logs/policy"`
-- `evidence_profiles: dict[str, EvidenceProfile] = {}`
+- `evidence_tools: dict[str, list[str]] = {}`
+- `redact_prompt_samples: bool = True`
+- `compiled_prompts_dir: Optional[str] = None`
+- `capture_eval_dir: Optional[str] = None`

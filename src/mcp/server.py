@@ -3,11 +3,11 @@
 import asyncio
 import logging
 import os
-from typing import Any, Optional
+from typing import Any, Callable, Optional, TextIO, cast
 
 import docker
 from mcp.client.session import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.stdio import StdioServerParameters, get_default_environment, stdio_client
 from mcp.types import ClientCapabilities
 from pydantic import AnyUrl
 
@@ -128,16 +128,18 @@ def build_docker_mcp_params(config: MCPContainerConfig, resolved_image: str) -> 
     for src, dst, mode in config.mounts:
         args.append(f"--mount=type=bind,src={src},dst={dst},readonly={'true' if mode == 'ro' else 'false'}")
 
-    # Environment variables passthrough from host
+    # Environment variables passthrough from host (explicitly forwarded to the docker subprocess)
+    env = get_default_environment()
     for env_var in config.env_passthrough:
         if env_var in os.environ:
             args.extend(["-e", env_var])
+            env[env_var] = os.environ[env_var]
 
     args.append(resolved_image)
     if config.args:
         args.extend([os.path.expandvars(a) for a in config.args])
 
-    return StdioServerParameters(command="docker", args=args, env=None)
+    return StdioServerParameters(command="docker", args=args, env=env)
 
 
 class MCPServer:
@@ -147,9 +149,18 @@ class MCPServer:
         self,
         config: MCPContainerConfig,
         capabilities: Optional[ClientCapabilities] = None,
+        errlog_factory: Optional[Callable[[logging.Logger], Any]] = None,
     ):
-        """Initialize the MCP Server."""
+        """Initialize the MCP Server.
+
+        Args:
+            config: Container configuration.
+            capabilities: Optional explicit client capabilities.
+            errlog_factory: Optional factory receiving the per-server logger and returning the stderr sink
+                (defaults to `LoggerWriter`, which logs container stderr lines).
+        """
         self.config = config
+        self._errlog_factory = errlog_factory
         # Explicit client capabilities (defaults to empty ClientCapabilities with no capabilities enabled)
         self.capabilities = capabilities or ClientCapabilities()
         self._exit_stack: Optional[Any] = None
@@ -180,9 +191,10 @@ class MCPServer:
 
         # Redirect container stderr stream to a dedicated logger for this MCP server instance
         mcp_logger = logging.getLogger(f"external.mcp.{self.config.name}")
-        self._errlog = LoggerWriter(mcp_logger, level=logging.INFO)
+        factory = self._errlog_factory or (lambda target: LoggerWriter(target, level=logging.INFO))
+        self._errlog = factory(mcp_logger)
 
-        self._stdio_cm = stdio_client(server_params, errlog=self._errlog)
+        self._stdio_cm = stdio_client(server_params, errlog=cast(TextIO, self._errlog))
         read_stream, write_stream = await self._stdio_cm.__aenter__()
 
         self._session_cm = ClientSession(read_stream, write_stream)

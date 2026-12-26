@@ -7,7 +7,7 @@ import hashlib
 import logging
 import os
 import uuid
-from typing import Any, Dict, List, Optional, TypeAlias
+from typing import Any, Dict, List, Optional, TypeAlias, cast
 from uuid import UUID
 
 from langchain_core.documents import Document
@@ -27,6 +27,7 @@ from qdrant_client.models import (
     Modifier,
     NestedCondition,
     PointIdsList,
+    SliceCondition,
     SparseVectorParams,
     VectorParams,
 )
@@ -37,7 +38,14 @@ from src.models.documents import ChunkRecord, DocumentUnit
 logger = logging.getLogger(__name__)
 
 QdrantFilterCondition: TypeAlias = (
-    FieldCondition | IsEmptyCondition | IsNullCondition | HasIdCondition | HasVectorCondition | NestedCondition | Filter
+    FieldCondition
+    | IsEmptyCondition
+    | IsNullCondition
+    | HasIdCondition
+    | HasVectorCondition
+    | SliceCondition
+    | NestedCondition
+    | Filter
 )
 
 
@@ -72,7 +80,8 @@ class PrefixedEmbeddings(Embeddings):
         """
         if self.document_prefix:
             texts = [f"{self.document_prefix}{t}" for t in texts]
-        return self.embeddings.embed_documents(texts)  # type: ignore[no-any-return]
+        result: Any = self.embeddings.embed_documents(texts)
+        return cast(list[list[float]], result)
 
     def embed_query(self, text: str) -> list[float]:
         """Embed query, prepending the query prefix if configured.
@@ -85,7 +94,8 @@ class PrefixedEmbeddings(Embeddings):
         """
         if self.query_prefix:
             text = f"{self.query_prefix}{text}"
-        return self.embeddings.embed_query(text)  # type: ignore[no-any-return]
+        result: Any = self.embeddings.embed_query(text)
+        return cast(list[float], result)
 
 
 class QdrantDocumentManager:

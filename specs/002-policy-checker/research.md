@@ -20,8 +20,8 @@
   Batch rollback was rejected by the scope decision.
 - **Violation messages**: Resolve only JSON mapping paths. Use the same renderer for creation tests, live trials,
   and findings. Python object traversal and evaluation would expose behavior beyond template substitution.
-- **Evidence completeness**: Define `complete_when` in the trusted evidence profile. A control names the tool and
-  supplies arguments, so it cannot weaken the profile's completeness check.
+- **Evidence completeness**: Define `complete_when` in each evidence declaration based on the requested scope.
+  Author embedded complete and incomplete cases and validate live responses before trial selection.
 - **Trace safeguards**: Redact credentials and tokens in diagnostic payloads. Keep ordinary progress and status
   logs separate from the trace payloads and machine-readable output.
 
@@ -46,6 +46,17 @@
   - Routing through `vatuta ask` (rejected: mixes RAG chat with structured policy validation).
 
 ## R2 — JSONata Selection, Exploratory Projections, and Completeness Expressions
+
+Dependency qualification on 2026-11-22: the explicitly selected `jsonata-python` 0.7.1 is classified as beta and
+was released on 2026-10-10. Its Apache-2.0 license is compatible with the project. The other selected packages are
+`cel-python` 0.5.0 (Apache-2.0, released 2026-01-31), `jsonschema` 4.26.0 (MIT, released 2026-01-07), and
+`google-re2` 1.1.20251105 (BSD, released 2025-11-05). Their selected versions import and pass small evaluator smoke
+checks under Python 3.12 and 3.13. The beta classification and recent release remain a maintenance consideration.
+Sources: [jsonata-python](https://pypi.org/project/jsonata-python/0.7.1/),
+[cel-python](https://pypi.org/project/cel-python/0.5.0/), [jsonschema](https://pypi.org/project/jsonschema/4.26.0/),
+and [google-re2](https://pypi.org/project/google-re2/1.1.20251105/).
+The dependency audit reports `PYSEC-2026-2447` (`CVE-2025-69872`) in the existing DSPy dependency `diskcache` 5.6.3.
+No corrected version was reported. The CVE is already recorded in the project's `.pip-audit-ignore` file.
 
 - **Decision**:
   - Use `jsonata-python==0.7.1` (`jsonata.Jsonata`).
@@ -88,7 +99,7 @@
        - Fail with `NO_NORMATIVE_RULES` (`stage: "decomposition"`) if zero rules are extracted.
        - Assign deterministic control slug `id`: `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed).
     2. **Creation Step 2, Phase A (`RuleEvidenceAndParametersSignature` across all rules `r_1..r_N`)**:
-       - Use local `policy.evidence_profiles` only (no MCP container startup or `list_tools`).
+       - Use the local `policy.evidence_tools` catalog (no MCP container startup or `list_tools`).
        - Pass incremental `SharedParameterCatalog`. Two rules share a parameter name only when `value_schema`,
          `construction_value`, and `default` match. Shared entries are immutable across later stages and retries.
        - Declare minimum necessary parameters (`parameters: {}` allowed).
@@ -99,18 +110,22 @@
          `inputSchema`, fetch evidence once in memory (cached by `(server, tool, resolved_arguments)`), and run up to
          `discovery_max_queries` (default `5`) JSONata queries over `{"evidence", "parameters"}`. Return syntax/runtime
          errors or `missing` as observations within budget; exit early on `done=True`.
-       - **Step 2.3 (`RuleSelectionSignature`)**: Build `selection` and `test_cases.selection_tests` (at least 1
+       - **Step 2.3 (`EvidenceCompletenessSignature`)**: Author each draft call's `complete_when`, optional trace paths,
+         and embedded completeness tests. Run complete and incomplete cases even without MCP. Check live responses
+         before live selection and let the MCP command handle any required pagination.
+       - **Step 2.4 (`RuleSelectionSignature`)**: Build `selection` and `test_cases.selection_tests` (at least 1
          populated case and 1 `NOT_APPLICABLE` case). Normalize single object `{...}` to `[{...}]`, require
          non-whitespace `id`/`descriptive_id`, reject duplicate `id`s (`DUPLICATE_SUBJECT_ID`), resolve test parameters
          (`test_case.parameters` -> `default` -> `construction_value`), and run `selection_tests` (always mandatory) +
          live selection (`trial_attempts > 0`).
-       - **Step 2.4 (`RuleCriterionSignature`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and
+       - **Step 2.5 (`RuleCriterionSignature`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and
          `test_cases.criterion_tests` (at least 1 `COMPLIANT` and 1 `NON_COMPLIANT` subject). Run `criterion_tests`
          (always mandatory, using CEL or `SemanticCriterionSignature` with `{{parameters.<name>}}` substitution) + live
          subjects (`trial_attempts > 0`).
-       - **Step 2.5 (Full-Context Retry & Fail-Fast)**: If `trial_attempts > 1` and Steps 2.2–2.4 fail, retry from Step
+       - **Step 2.6 (Full-Context Retry & Fail-Fast)**: If `trial_attempts > 1` and Steps 2.2–2.5 fail, retry from Step
          2.1 with full accumulated stage context and errors, reusing cached in-memory MCP evidence if bindings did not
-         change. Abort creation immediately (Fail-Fast) if any rule exhausts its attempts.
+         change. Abort creation immediately (Fail-Fast) if any rule exhausts its attempts. Offline `GEPA` compilation
+         is managed via `evals/policy/` and loaded by `PolicyProgramRegistry`.
     4. **Runtime Semantic Criterion (`SemanticCriterionSignature`)**:
        - Evaluate one subject per call. Resolve `subject_paths` and send only selected values,
          the rendered condition, and the correlation token.
@@ -181,14 +196,14 @@
 - **Decision**:
   - Keep started `MCPServer` containers alive across controls within a single `PolicyService.execute` call.
   - Cache valid evidence responses in memory by exact `(server, tool, resolved_arguments)`.
-  - Validate `evidence_profile`, tool allowlist, `arguments_schema`, and discovered live `inputSchema` per control in
+  - Validate both tool allowlists and the discovered live `inputSchema` per control in
     `Stage E1`.
   - Check `isError` first, prefer `structuredContent`, otherwise parse a single valid JSON text block.
-  - Verify completeness via the profile's JSONata `complete_when` expression (`True` = complete; `False` = incomplete
+  - Verify completeness via each declaration's JSONata `complete_when` expression (`True` = complete; `False` = incomplete
     ERROR; other/missing = unknown completeness ERROR).
   - Isolate tool response and evidence validation errors per control. Stop on required MCP server unavailability,
     keep completed execution results, and report a global failure.
-  - Keep `src/policy/` and `tests/policy/` 100% independent of GitHub/Jira; live GitHub/Jira profiles exist only in
+  - Keep `src/policy/` and `tests/policy/` 100% independent of GitHub/Jira; live GitHub/Jira tool configuration stays in
     `pocs/policy_demo/`.
 - **Rationale**:
   - Prevents false compliance results on truncated pages and avoids redundant MCP container startups.
@@ -201,7 +216,7 @@ MCP services own concurrency and blocking. The feature excludes client-side MCP 
 and circuit breakers. Rule YAML access uses no shared locks. Report external service failures as operation errors.
 
 - **Decision**:
-  - Reuse Docker `MCPServer` with validated policy profiles. Require the existing read-only root and mounts,
+  - Reuse Docker `MCPServer` with both tool allowlists and launch safeguards. Require the existing read-only root and mounts,
     non-root user, capability drop, CPU and memory limits, digest pinning, and an explicit tool allowlist.
     Network access follows the existing default-deny rule and requires a deployment-approved exception.
   - Scope the MCP subprocess log sink for policy calls to safe status messages. The reused transport currently sends

@@ -3,7 +3,7 @@
 **Feature Branch**: `002-policy-checker`
 **Created**: 2026-10-06
 **Updated**: 2026-11-21
-**Status**: Ready for planning (includes CLI UX, Agent Skill UX, and MCP-ready service contract)
+**Status** — Revised evidence contract implemented and verified in Phase 10.
 **Input**: Policy validation engine with stateless MCP-ready service, CLI commands, and Agent Skill (`agentskills.io`).
 
 ## System Overview (Schematic)
@@ -69,19 +69,18 @@ parameter names, bounded JSONata exploration, embedded `test_cases`, live trials
 2. **Given** multiple rules from one policy, **When** parameters are defined rule by rule, **Then** an incremental
    `SharedParameterCatalog` is passed forward so identical inputs reuse the same parameter name and `value_schema`.
 3. **Given** `trial_attempts > 0` and resolved `construction_value` inputs, **When** creation explores live evidence,
-   **Then** it fetches evidence once in memory and runs at most `policy.discovery_max_queries` (default 5) JSONata
-   queries (truncated to `policy.discovery_max_output_bytes`, default 4096 bytes) instead of sending full raw JSON to
-   the LLM.
+   **Then** it fetches a discovery sample into memory and runs at most `policy.discovery_max_queries` (default 5)
+   JSONata queries. The LLM receives query outputs capped at `policy.discovery_max_output_bytes` (default 4096 bytes).
 4. **Given** a rule's evidence and parameters, **When** creation builds `selection` and `criterion`, **Then** it also
    defines a clear, actionable `violation_message` format template in `criterion` (explaining the violation and giving
    remediation hints/instructions to resolve it, completed from the analyzed `subject` and `parameters` context) and
-   creates, runs, and saves unit tests in `ControlDefinition.test_cases`: `selection_tests` (valid subjects +
+   creates, runs, and saves unit tests in `ControlDefinition.test_cases`, including `completeness_tests` for each
+   evidence declaration, `selection_tests` (valid subjects +
    `NOT_APPLICABLE` empty case) and `criterion_tests` (at least one `COMPLIANT` and one `NON_COMPLIANT` subject,
    verifying that `violation_message` renders a non-empty explanation and remediation guide on `NON_COMPLIANT`
    subjects).
 5. **Given** `trial_attempts=0`, **When** creation runs, **Then** live MCP trials are skipped (marked `skipped`), but
-   schema checks, permission checks, and synthetic unit tests (`selection_tests` and `criterion_tests`) still run and
-   must pass.
+   schema checks, permission checks, and all synthetic tests still run and must pass.
 6. **Given** deterministic obligations and a semantic obligation, **When** creation chooses evaluation modes, **Then**
    it uses deterministic CEL by default and uses `llm` mode only when deterministic logic cannot solve it (explaining
    why).
@@ -103,11 +102,11 @@ parameter names, bounded JSONata exploration, embedded `test_cases`, live trials
 13. **Given** inline policy text or a policy file in the CLI/Skill script, **When** creation is called, **Then** both
     send `policy_text`, optional `policy_id` (defaulting to `invocation_id`), `construction_context`, `tags`, and
     `trial_attempts` to `PolicyService.create`.
-14. **Given** construction context that contradicts the policy or allowed tool profiles, **When** controls are created,
+14. **Given** context that contradicts the policy or requests an unauthorized tool, **When** controls are created,
     **Then** the context cannot weaken policy rules or expand tool permissions.
 15. **Given** any `trial_attempts` value, **When** Step 0 and Phase A run, **Then** creation uses only local
-    `policy.evidence_profiles` without starting containers or connecting to MCP. Live MCP discovery happens only in
-    Phase B when `trial_attempts > 0`.
+    `policy.evidence_tools` to identify candidates without starting containers or connecting to MCP. Live MCP discovery
+    is limited to the selected servers in Phase B when `trial_attempts > 0`.
 16. **Given** a parameter already in `SharedParameterCatalog` from an earlier rule, **When** a later rule or retry needs
     a different schema, default, or construction value, **Then** the shared entry stays unchanged and the current rule
     either aligns with it or uses a new parameter name.
@@ -209,13 +208,14 @@ Skill script 3 against fixed evidence. Verify subject verdicts, filters, and err
    duplicate `id`s, **When** selection finishes, **Then** valid unique-ID subjects run `criterion`, while invalid
    objects (`INVALID_SUBJECT`) and duplicate-ID objects (`DUPLICATE_SUBJECT_ID` with `subject_id` and
    `selection_index`) skip `criterion`, add errors, and set control `outcome: "ERROR"`.
-6. **Given** multiple controls and one control fails profile validation, receives a tool error from a responding
+6. **Given** multiple controls and one control requests an unauthorized tool, receives a tool error from a responding
    MCP server, or fails completeness or selection, **When** execution runs, **Then** that control returns
    `outcome: "ERROR"` and the other controls continue. When a required MCP server cannot connect, disconnects, or
    times out after earlier controls complete, execution stops, returns those completed results and a top-level
    `MCP_SERVER_UNAVAILABLE` error, and exits with code `1`. Pending controls produce no verdicts.
-7. **Given** incomplete evidence (`complete_when != True`), **When** evidence is checked, **Then** the affected control
-   fast-fails with `ERROR` before running remaining evidence calls, selection, or criterion.
+7. **Given** evidence whose control-defined `complete_when` does not return strict boolean `true`, **When** evidence is
+   checked, **Then** the affected control fast-fails with `EVIDENCE_INCOMPLETE` before running remaining evidence
+   calls, selection, or criterion.
 8. **Given** an MCP tool response, **When** evidence is parsed, **Then** structured JSON content is used first;
    otherwise a single text block containing valid JSON is parsed. Prose, malformed JSON, or tool errors become `ERROR`.
 9. **Given** `result_filter="all"`, **When** results are returned, **Then** `ControlResult.subjects` includes
@@ -253,7 +253,8 @@ errors without building a policy versioning system.
 **Acceptance Scenarios**:
 
 1. **Given** any creation or execution call, **When** stages run, **Then** a trace folder under the configured log path
-   saves stage inputs, outputs, evidence payloads, results, and errors as sanitized JSON (redacting secrets).
+   saves stage inputs, outputs, evidence payloads, results, and errors as sanitized JSON. Evidence fields are retained
+   by default, subject to global credential and token redaction and any optional trace paths declared by the control.
 2. **Given** LLM calls during creation, `policy check`, or `mode: llm` execution, **When** the model is called,
    **Then** traces record prompts, responses, model metadata, and subject mappings.
 3. **Given** saved traces on disk, **When** time passes, **Then** the system never auto-deletes them by age and provides
@@ -319,7 +320,7 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   - Missing required execution parameter (`MISSING_PARAMETER`) or value failing schema (`INVALID_PARAMETER_VALUE`).
   - Note: None of these may look like a passing compliance check; zero MCP calls are made.
 - **Creation boundaries**:
-  - `trial_attempts=0`: Skips all MCP calls and live trials, but synthetic `selection_tests` and `criterion_tests` are
+  - `trial_attempts=0`: Skips all MCP calls and live trials, but all synthetic tests are
     still mandatory.
   - `trial_attempts > 0`: Phase A reports required parameters that lack both `construction_value` and `default`
     (`MISSING_CONSTRUCTION_CONTEXT`) before starting any MCP server.
@@ -383,8 +384,12 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   - Empty valid selection -> control `outcome: "NOT_APPLICABLE"` (criterion not run).
   - Any control, selection, or subject error -> control `outcome: "ERROR"`.
   - Error-free non-empty evaluation -> `outcome` omitted (no aggregate pass/fail state).
-- **FR-008 (Read-Only Source Agnosticism)**: Evidence access MUST use configured read-only MCP tool profiles. The core
-  engine MUST NOT hardcode GitHub or Jira logic.
+- **FR-008 (Read-Only Source Agnosticism)**
+  - The deployment declares an exact list of read-only MCP tools under `policy.evidence_tools`, grouped by server.
+    This list supplies the creation catalog and authorizes evidence calls during creation and execution.
+  - A selected server and tool must also satisfy the server's `allowed_tools` and container launch safeguards.
+    Reject unauthorized tools before starting or calling the server.
+  - The core engine MUST NOT hardcode GitHub or Jira logic.
 - **FR-009 (Stateless Service, CLI & Skill Surfaces)**:
   - `PolicyService` is stateless, uses JSON-serializable Pydantic models (1:1 MCP schema ready), and never infers
     parameters using an LLM during `execute`.
@@ -395,7 +400,7 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 
 - **FR-026 (Creation Trials & Unit Tests)**:
   - `trial_attempts == 0`: Skip live MCP calls (mark `skipped`), still run schema/permission checks and synthetic
-    `selection_tests` + `criterion_tests`.
+    `completeness_tests`, `selection_tests`, and `criterion_tests`.
   - `trial_attempts == 1`: Run 1 live trial without repair retries.
   - `trial_attempts > 1`: Run bounded full-context retries from Step 2.1 on failure, reusing cached in-memory MCP
     evidence if `(server, tool, resolved_arguments)` did not change.
@@ -418,11 +423,14 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   - Pass incremental `SharedParameterCatalog` across rules `r_1..r_N`.
   - Two rules share a parameter name ONLY if `value_schema`, `construction_value`, and `default` match. Existing shared
     parameters are immutable during later rules and retries.
-  - **Step 0 & Phase A (Step 2.1 across all rules)**: Use local `policy.evidence_profiles` only (no MCP connection). If
-    `trial_attempts > 0` and any required parameter lacks both `construction_value` and `default`, return all
+  - **Step 0 & Phase A (Step 2.1 across all rules)** use the local `policy.evidence_tools` catalog without connecting to
+    MCP. If `trial_attempts > 0` and any required parameter lacks both `construction_value` and `default`, return all
     `MISSING_CONSTRUCTION_CONTEXT` errors across all rules at once before starting MCP.
-  - **Phase B (Steps 2.2–2.5 per rule)**: Connect to MCP (only when `trial_attempts > 0`), validate live `inputSchema`,
-    and fail fast if any rule exhausts its attempts.
+  - **Phase B (Steps 2.2–2.5 per rule)** connects only to the selected MCP servers when `trial_attempts > 0`. Validate
+    the arguments against live `inputSchema`, then use successful JSON responses as discovery samples. Selection
+    authoring defines `complete_when` and any optional trace paths for each evidence item. Validate completeness
+    rules with embedded `completeness_tests` and with live responses when trials are enabled. Run trial selection
+    and criterion evaluation after the completeness checks. Fail fast if any rule exhausts its attempts.
 - **FR-041 (Control IDs & Safe YAML Saving)**:
   - The feature does not acquire shared locks when reading or writing rule YAML files.
   - Deterministic kebab-case slug: `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed, deduplicated).
@@ -442,6 +450,10 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   truncating each output to `policy.discovery_max_output_bytes` (default 4096 bytes, appending `[TRUNCATED]`), returning
   query errors/missing as observations within budget, and stopping early on `done=True`.
 - **FR-046 (Mandatory Synthetic Unit Tests)**: Steps 2.3 and 2.4 generate, run, and persist `ControlDefinition.test_cases`:
+  - `completeness_tests` identify an evidence declaration by its `evidence` name and supply a simulated JSONata
+    `context` containing `{data, arguments, response}`. Compare whether `complete_when` returns strict boolean
+    `true` with the case's boolean `expected_complete`. Include complete and incomplete cases for each evidence
+    declaration. Run these tests during creation even when `trial_attempts=0`.
   - `selection_tests`: Normalize single object `{...}` to `[{...}]`, check `expected_subjects` and `NOT_APPLICABLE`,
     reject `DUPLICATE_SUBJECT_ID`.
   - `criterion_tests`: Test at least one `COMPLIANT` and one `NON_COMPLIANT` mock subject (via CEL for `deterministic`
@@ -506,10 +518,19 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 #### 4. Execution Pipeline Details
 
 - **FR-013 (Evidence Acquisition & In-Memory Cache)**:
-  - Each evidence item specifies `name`, `server`, `tool`, and `arguments`. Its matching tool profile defines
-    `complete_when`.
-  - Keep started MCP containers alive across controls during a single `execute` call and cache valid responses in memory
-    by exact `(server, tool, resolved_arguments)`.
+  - Each control declares its caller inputs in `parameters` with a `value_schema` per parameter. Each evidence item
+    specifies `name`, `server`, `tool`, `arguments`, and `complete_when`. Argument bindings reference control
+    parameters or supply literal values. Validate the resolved MCP argument object against the tool's live
+    `inputSchema`.
+  - Evaluate each item's `complete_when` as JSONata over `{data, arguments, response}`. Only strict boolean
+    `true` establishes completeness. The rule reflects the scope of the query, such as resolving a specific Jira
+    issue key or covering the requested project's entire issue list, including pagination.
+  - The selected MCP command handles any pagination needed to return the requested scope. Vatuta issues independent
+    evidence calls as specified in FR-005. A partial page yields `EVIDENCE_INCOMPLETE`; a complete empty list can
+    produce `NOT_APPLICABLE` after selection.
+  - Keep started MCP containers alive across controls during a single `execute` call and cache successful JSON
+    responses in memory by exact `(server, tool, resolved_arguments)`. Evaluate completeness independently for
+    each evidence declaration, including cache hits.
   - Accept structured JSON response content first; otherwise accept a single text block containing valid JSON.
   - Fast-fail the control on evidence validation, tool response, parsing, or completeness errors.
   - Fail the operation on required MCP server unavailability as specified in FR-018.
@@ -519,7 +540,7 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   - **Stage E0 (Whole Request)**: Validate non-empty unique `controls`, compatible shared parameters, all required
     parameters present (`MISSING_PARAMETER`), and values matching `value_schema` (`INVALID_PARAMETER_VALUE`). Reject
     entire call on failure before any MCP call.
-  - **Stages E1–E3 (Runtime)**: Isolate profile, allowlist, schema, tool response, completeness, selection,
+  - **Stages E1–E3 (Runtime)**: Isolate authorization, schema, tool response, completeness, selection,
     and criterion errors to the affected control or subject. Apply FR-018 on required MCP server unavailability.
 - **FR-015 (Subject Selection & Duplicate ID Guard)**:
   - Selection output (object normalized to 1-item list, or list of objects) requires non-empty, non-whitespace string
@@ -538,8 +559,8 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   - For `execute` and the execution stage of `check`, keep results from completed controls under the requested
     `result_filter`, save the failure in the execution trace, and return exit code `1` from the CLI or Skill.
     When no control has completed, return `results: []`.
-  - Control and subject failures from other causes stay isolated. Incomplete evidence (`complete_when != True`)
-    yields a control-level `ERROR` with zero subject verdicts.
+  - Control and subject failures from other causes stay isolated. If `complete_when` fails to return strict
+    boolean `true`, report incomplete evidence as a control-level `ERROR` with zero subject verdicts.
 - **FR-019 (Criterion Evaluation & Violation Message Rendering)**: Evaluate one criterion independently per valid
   unique-ID subject (`true` -> `COMPLIANT`, `false` -> `NON_COMPLIANT`, non-boolean/error -> `ERROR`). When a subject is
   `NON_COMPLIANT`, deterministically render `criterion.violation_message` with that subject's data context (and the
@@ -590,6 +611,12 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
     same `invocation_id` and `controls: []`, keep any existing errors, and append global `TRACE_WRITE_FAILED`.
     The CLI and Skill exit with code `1` and write no generated YAML.
   - Redact credentials and tokens in saved traces, results, and error messages.
+  - Each evidence declaration may include `trace_safe_text_paths` and `trace_redact_paths` as JSON Pointers into
+    its payload. Omitted or empty lists add no filtering. A non-empty `trace_safe_text_paths` list masks text
+    outside the listed paths. `trace_redact_paths` masks entire values or subtrees and takes precedence on overlap.
+  - Save each evidence response once per declaration in the creation trace. Discovery and the live trial reuse
+    the in-memory response. Apply the declaration's paths before persisting the trace when they are available.
+    If creation fails before paths are defined, retain the evidence fields with global credential and token redaction.
 - **FR-022 (Stream Separation)**: Send human progress and logs to `stderr`; send machine-readable JSON output to
   `stdout`.
 - **FR-023 (Logging Standards)**: Identify component and stage in diagnostic logs using lazy formatting and central
@@ -654,8 +681,8 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   `source`, `parameters`, `evidence`, `selection`, `criterion`, `test_cases`, `creation_check`.
 - **Control Directory Tree**: Hierarchical folder structure under `policy.controls_directory` storing one `<id>.yaml`
   file per control, organized by user use case.
-- **Control Test Cases (`ControlTestCases`)**: Embedded unit tests inside `<id>.yaml` (`selection_tests` and
-  `criterion_tests`).
+- **Control Test Cases (`ControlTestCases`)** — Embedded `completeness_tests`, `selection_tests`, and `criterion_tests`
+  in `<id>.yaml`.
 - **Parameter Declaration**: Named input with JSON Schema (`value_schema`), optional `construction_value` for trials,
   optional `default` for execution, and a `required` flag that defaults to `true`.
 - **Client Control Query (`ClientControlQuery`)**: Local search, projection, and parameter-merging request over the
@@ -665,6 +692,9 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 - **Policy Agent Skill**: `agentskills.io`-compliant skill folder (`SKILL.md` + 3 scripts in `scripts/`) for searching
   rules/parameters, creating YAML rules from a policy, and executing selected YAML rules.
 - **Evidence**: Read-only JSON payload fetched from a configured MCP tool.
+- **Evidence Tool Catalog** — Deployment list of exact server and read-only tool names for creation and execution.
+- **Evidence Declaration** — A control's MCP call, argument bindings, query-specific completeness rule, and optional
+  trace paths.
 - **Subject Result (`SubjectResult`)**: Evaluated item (`id`, `descriptive_id`, `state`: `COMPLIANT`, `NON_COMPLIANT`,
   or `ERROR`, plus rendered `violation_message` with violation explanation and remediation guidance when `state ==
   "NON_COMPLIANT"`).
@@ -681,9 +711,10 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   generates complete `ControlDefinition` YAML files (`<id>.yaml`) with `tags`, shared parameters, and embedded
   `test_cases` in the target folder. Unrepresentable rules fail the entire creation with zero files written.
 - **SC-002 (Creation Pipeline Verification)**: Automated tests verify policy splitting, `SharedParameterCatalog`
-  immutability, bounded JSONata exploration (max 5 queries, 4096 bytes), mandatory `selection_tests` and
-  `criterion_tests` (including `criterion.violation_message` rendering on `NON_COMPLIANT` test cases), `trial_attempts`
+  immutability, bounded JSONata exploration (max 5 queries, 4096 bytes), mandatory `completeness_tests`,
+  `selection_tests` and `criterion_tests` (including violation message rendering on `NON_COMPLIANT`), `trial_attempts`
   (`0`, `1`, `>1`), `MISSING_CONSTRUCTION_CONTEXT` aggregation, and `NOT_APPLICABLE` / `NON_COMPLIANT` live trials.
+  Verify that only authorized tools enter the catalog and that creation with `trial_attempts=0` makes zero MCP calls.
 - **SC-003 (Search & Merged Parameters)**: Across a nested folder of `.yaml` controls, `ClientControlQuery`, CLI
   `vatuta policy query`, and Skill Script 1 return identical filtered controls, relative file paths, projections, and
   `merged_parameters` when selecting by file, ID, glob, or metadata filters—with zero LLM or MCP calls.
@@ -698,6 +729,8 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   tool errors from a responding server, and invalid expressions fail only the affected control or subject.
   Simulate a required server outage after one control completes. Verify the completed result is returned with
   a top-level `MCP_SERVER_UNAVAILABLE` error and exit code `1`, and pending controls make zero external calls.
+  Verify that the same MCP tool supports distinct argument bindings across controls, a shared cached response is
+  checked separately for each control, and a partial result differs from a complete empty result.
 - **SC-007 (Subject Edge Cases)**: Empty selection (`NOT_APPLICABLE`), root `null` (`ERROR`), invalid subjects
   (`INVALID_SUBJECT`), duplicate subject IDs (`DUPLICATE_SUBJECT_ID`), and all-compliant runs are distinguished without
   invented IDs or verdicts.
@@ -766,11 +799,12 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 - **Stateless `PolicyService`**: Accepts inline `ControlDefinition`s on `execute` and returns `ControlDefinition`s on
   `create`. No file paths or globs inside `PolicyService`.
 - **Creation pipeline**:
-  - Step 0 & Phase A (Step 2.1 across all rules): Local tool catalog only; incremental `SharedParameterCatalog`
-    (existing shared parameters are immutable); collect all `MISSING_CONSTRUCTION_CONTEXT` errors before starting MCP.
+  - Step 0 & Phase A (Step 2.1 across all rules) use the local `policy.evidence_tools` catalog and an incremental
+    `SharedParameterCatalog` with immutable entries. Collect all `MISSING_CONSTRUCTION_CONTEXT` errors before
+    starting MCP.
   - Phase B (Steps 2.2–2.5 per rule, Fail-Fast): Bounded JSONata discovery (max 5 queries, 4096 bytes, `done=True`),
-    mandatory synthetic `selection_tests` and `criterion_tests` saved in `test_cases`, and full-context retry reusing
-    in-memory MCP evidence.
+    selection authoring with query-specific completeness and optional trace paths, mandatory synthetic tests
+    saved in `test_cases`, and full-context retries using cached MCP responses.
   - Client saving: Check all target `<id>.yaml` paths first; reject collisions `CONTROL_FILE_EXISTS` (Exit `1`).
 - **Execution & Check pipeline**:
   - `ClientControlQuery`: Apply path selectors before reading YAML. Fail on malformed candidates

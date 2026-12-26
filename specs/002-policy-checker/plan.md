@@ -3,7 +3,7 @@
 **Branch**: `002-policy-checker` | **Date**: 2026-11-21 | **Spec**: [spec.md](spec.md)
 **Input**: Stateless MCP-ready `PolicyService`, CLI commands (`query`, `create`, `execute`, `check`), Agent Skill
 (`skills/vatuta-policy/` per `agentskills.io`), pragmatic TDD & hermetic CI, and isolated blog demo ([demo-plan.md](demo-plan.md))
-**Status**: Phase 0 research and Phase 1 design complete. Ready for `/speckit-tasks`.
+**Status** — Initial implementation and Phase 10 corrections are complete.
 
 ## Summary (Schematic)
 
@@ -13,22 +13,35 @@
     tools `policy_create`, `policy_execute`, and `resources/read`).
   - Manages zero `.yaml` files, directories, or globs. MCP server transport (`vatuta policy serve`) is deferred.
 - **2. Step-by-Step Creation Pipeline (`PolicyService.create`)**:
-  - **Step 0 (Pre-flight & Local Tool Catalog)**: Validate `policy_text`. Build tool catalog from local
-    `policy.evidence_profiles` only (no MCP connection in Step 0 or Phase A; `trial_attempts == 0` never contacts MCP).
+  - **Step 0 (Pre-flight & Local Tool Catalog)** — Validate `policy_text`. Build the catalog from
+    `policy.evidence_tools`, a map from server names to lists of exact read-only tool names. Verify the selected
+    tools against the configured servers, their `allowed_tools`, and the launch safeguards before connecting.
+    Step 0 and Phase A use local MCP configuration. `trial_attempts == 0` skips all MCP calls during creation.
+    Introduce the new catalog first. Remove `policy.evidence_profiles`, `EvidenceProfile`, and
+    the duplicate `arguments_schema` after creation, execution, and tracing use the new fields.
   - **Step 1 (Decomposition — `PolicyDecompositionSignature`)**: Split policy into atomic rules whenever conditions can
     fail independently or represent distinct violations (`NO_NORMATIVE_RULES` if zero). Assign deterministic slug `id`:
     `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed).
   - **Step 2, Phase A (All-Rules Step 2.1 Sweep)**: Declare evidence and minimum necessary parameters (`parameters: {}`
     allowed) across `r_1..r_N` with incremental `SharedParameterCatalog`. Two rules share a parameter name only when
     `value_schema`, `construction_value`, and `default` match; shared entries are immutable in later rules and retries.
+    Validate a draft evidence call with its `name`, `server`, `tool`, and argument bindings to parameters or literals.
+    Use the MCP `inputSchema` as the tool argument contract during live calls.
     When `trial_attempts > 0`, collect and return **all** `MISSING_CONSTRUCTION_CONTEXT` errors at once before starting
     any MCP server.
   - **Step 2, Phase B (Per-Rule Steps 2.2–2.5 with Fail-Fast)**:
-    - **Step 2.2 (`trial_attempts > 0`)**: Connect to MCP, validate live `inputSchema`, fetch evidence once in memory,
-      and run up to `policy.discovery_max_queries` (`5`) JSONata queries over `{"evidence", "parameters"}` (truncated to
-      `policy.discovery_max_output_bytes`, `4096` bytes + `[TRUNCATED]`, early exit on `done=True`).
-    - **Step 2.3 (`RuleSelectionSignature`)**: Build `selection` and mandatory `selection_tests` (`[obj]` normalization,
-      non-whitespace `id`/`descriptive_id`, `DUPLICATE_SUBJECT_ID` check).
+    - **Step 2.2 (`trial_attempts > 0`)** — Connect only to selected servers. Use the metadata from `list_tools` for
+      the selected commands, validate the resolved arguments against live `inputSchema`, and keep each successful
+      JSON response in memory as a discovery sample. Run up to `policy.discovery_max_queries` (`5`) JSONata queries
+      over `{"evidence", "parameters"}` with outputs capped at `policy.discovery_max_output_bytes` (`4096` bytes,
+      marked `[TRUNCATED]` when clipped). Stop early on `done=True`.
+    - **Step 2.3 (`RuleSelectionSignature`)** — Generate `selection`, `selection_tests`, and per-call
+      `complete_when` expressions, optional trace paths, and `completeness_tests`. Build the final
+      `EvidenceDeclaration` from the draft and the authored fields. Make `complete_when` required in the same
+      implementation change that switches Step 2.1 to draft validation. Persist the tests in `test_cases`.
+      Evaluate each completeness case against its simulated `{data, arguments, response}` even without a live trial.
+      When enabled, require the cached live evidence to pass completeness before selection and criterion. Keep
+      selection checks for `[obj]` normalization, non-whitespace `id` / `descriptive_id`, and `DUPLICATE_SUBJECT_ID`.
     - **Step 2.4 (`RuleCriterionSignature`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and mandatory
       `criterion_tests` (CEL or `SemanticCriterionSignature` with `{{parameters.<name>}}` substitution).
     - **Step 2.5 (Retry & Fail-Fast)**: When `trial_attempts > 1` and Steps 2.2–2.4 fail, retry from Step 2.1 with full
@@ -38,8 +51,10 @@
     required parameters present (`MISSING_PARAMETER`, Exit `2`), and `value_schema` conformance
     (`INVALID_PARAMETER_VALUE`, Exit `2`). Allow extra keys in `request.parameters` and pass each control only its own
     declared parameters.
-  - **Stages E1–E3 (Per-Control Isolation)**: Reuse started `MCPServer` containers and exact `(server, tool,
-    resolved_arguments)` evidence cache across controls. Isolate tool and evidence validation errors per control.
+  - **Stages E1–E3 (Per-Control Isolation)** — Reuse started `MCPServer` containers and cache successful JSON
+    responses by exact `(server, tool, resolved_arguments)`. Retain the normalized payload and serialized MCP
+    response needed to evaluate `complete_when` for each declaration, including on cache hits. Require strict
+    boolean `true` before selection. Isolate authorization, tool, and evidence validation errors per control.
     If a required MCP connection fails, disconnects, or times out, stop pending work and pass completed results
     and global `MCP_SERVER_UNAVAILABLE` to E4. During creation, stop before repair and save no generated YAML.
     Evaluate unique-ID valid subjects via CEL or singleton LLM while reporting
@@ -77,8 +92,9 @@
 ### LLM input boundaries
 
 - Keep engine-authored DSPy instructions separate from user and external data fields in provider requests.
-- Validate MCP responses as JSON and apply tool-specific validation and completeness checks. Strip scripts
-  from external HTML in the copy projected for the model.
+- Validate resolved MCP arguments with the tool's live schema and normalize successful JSON responses for discovery.
+  Apply the control's completeness rules before live selection and execution. Strip scripts from external HTML in
+  the copy projected for the model.
 - Verify generated policy excerpts against their source. Generate and test `subject_paths` for each semantic
   control. Guided checks use bounded candidate metadata and confirmed parameter declarations.
 - Use the same semantic projection for synthetic tests, live trials, and execution. Mark the subject `ERROR`
@@ -86,6 +102,9 @@
   the subject ID and missing pointer in `ControlResult.errors`.
 - Save the creation trace before releasing controls to the caller or YAML writer. On failure retain earlier
   errors and the invocation ID, return `controls: []`, and report `TRACE_WRITE_FAILED`.
+- Save each evidence response once per declaration in the creation trace. Discovery and the live trial share
+  the in-memory response. Apply the final trace paths before saving the payload. If creation fails before
+  defining the paths, apply global credential and token redaction.
 
 ## Technical Context (Schematic)
 
@@ -113,7 +132,7 @@ one invocation ID.
 - **Project Type**: Python application with stateless service API (`PolicyService`), CLI, and Agent Skill.
 - **Performance Goals**: No arbitrary latency targets invented; record stage durations and token usage.
 - **Constraints**:
-  - 100% source-independent core (`src/policy/`); GitHub/Jira MCP profiles live only in `pocs/policy_demo/`.
+  - 100% source-independent core (`src/policy/`). GitHub and Jira tool configuration lives in `pocs/policy_demo/`.
   - Bounded LLM exploration/filtering (`discovery_max_queries=5`, `check_max_filter_queries=3`, `4096` byte truncation).
   - Hermetic CI with zero Docker containers or live SaaS calls; credentials only in `.env`.
 - **Scale/Scope**: Single-invocation inline control execution; isolated blog demo in `pocs/policy_demo/` (4 rules).
@@ -133,7 +152,7 @@ execution contract. The validation plan covers confirmation and selection errors
 | IX/X: Poetry, Python 3.12/3.13, static quality gates | PASS | All commands via `poetry run`; strict mypy, Ruff, Black, Xenon, Pydocstyle, Markdownlint (`<=120` chars), Bandit, Semgrep. |
 | XI/XII: Atomic DSPy prompts & deterministic core | PASS | Atomic DSPy signatures per step; deterministic `ClientControlQuery`, `merged_parameters`, unit-test runner, and CEL. |
 | XIII: Provenance & evidence-logic separation | PASS | Self-contained `ControlResult` (`control_id`, `source`, effective `parameters`), `test_cases`, and sanitized stage traces. |
-| XIV/XV: Zero-Trust MCP isolation & read-only tools | PASS | Reuse `MCPServer`. Validate the configured container and read-only tool profile before launch. |
+| XIV/XV: Zero-Trust MCP isolation & read-only tools | PASS | Reuse `MCPServer`. Validate the container and both tool allowlists before launch. |
 | XVI: Public CLI/config compatibility & `pocs/` isolation | PASS | Adds `vatuta policy` (`query`, `create`, `execute`, `check`) and `skills/vatuta-policy/`; isolates demo in `pocs/policy_demo/`. |
 | XVII: Pragmatic TDD, contract tests & hermetic CI | PASS | Unit-first TDD + lightweight contract tests in CI; minimal integration scope; zero Docker/SaaS dependencies in CI. |
 | XVIII/XIX: Ecosystem reuse & CLI/IDE agnosticism | PASS | Adopts `agentskills.io` + PEP 723 standards in tracked `skills/vatuta-policy/` while keeping `.agents/`/`.cursor/` untracked. |
@@ -173,12 +192,12 @@ src/policy/
 ├── files.py               # Safe YAML I/O, nested directory scan, containment, wildcard ID/glob filtering, projection
 ├── parameters.py          # Shared parameter merging (include_merged_parameters), defaults, conflicts
 ├── agent.py               # Guided 2-step check pipeline (Step 1 rule selection, Step 2 param extraction)
-├── evidence.py            # Generic MCPServer caller, payload normalization, completeness-profile check
+├── evidence.py            # Generic MCPServer caller, response cache, per-declaration completeness checks
 ├── expressions.py         # JSONata/CEL boundary adapters, output truncation, deterministic guards
 ├── semantic.py            # Singleton DSPy semantic judgment and strict correlation-token verification
 ├── trace.py               # Sanitized stage artifacts, URI resolution, and metric integration
 ├── invocation_context.py  # Per-call internal invocation ID and stage record context
-├── config.py              # PolicyConfig (controls_directory, query/byte limits, profiles, trace_directory)
+├── config.py              # PolicyConfig (controls_directory, query/byte limits, evidence_tools, trace_directory)
 ├── signatures/            # One atomic DSPy Signature class per file
 └── models/                # One JSON-serializable Pydantic v2 model class per file
 src/client/policy.py       # Shared handlers + Typer group (query, create, execute, check), JSON/Rich output
@@ -201,7 +220,7 @@ tests/policy/              # Permanent unit, lightweight contract, and skill/CLI
 ├── test_expressions.py    # JSONata envelope, builtin guards, truncation, CEL strict bool/error unit tests
 ├── test_parameters.py     # Shared parameters, defaults vs construction_value, conflict/missing unit tests
 ├── test_files.py          # Safe YAML load/save, nested folders, wildcard IDs, globs, DUPLICATE_CONTROL_ID tests
-├── test_evidence.py       # MCP payload conversion and EvidenceProfile completeness unit tests
+├── test_evidence.py       # MCP authorization, argument validation, caching, and completeness unit tests
 ├── test_creation.py       # Step-by-step decomposition, catalog reuse, discovery budget, test_cases, trials
 ├── test_execution.py      # Control/subject evaluation, PRs 101/102/103, filters, isolated control errors
 ├── test_semantic.py       # Semantic mode: llm correlation, parameter templates, error-isolation unit tests
@@ -223,7 +242,7 @@ tests/fixtures/policy/     # Deterministic provider-neutral JSON/YAML test fixtu
 pocs/policy_demo/          # Excluded from production package, static gates, and GitHub Actions CI
 ├── README.md              # Minimal setup checklist (.env vars, digest pinning, screenshot commands)
 ├── policy.md              # Example Change Management & Release Traceability Policy (4 rules)
-├── vatuta.demo.yaml       # Standalone demo MCP config (github-mcp-server, mcp-atlassian) & evidence_profiles
+├── vatuta.demo.yaml       # Standalone demo MCP config (github-mcp-server, mcp-atlassian) & evidence_tools
 └── controls/              # Generated <id>.yaml controls produced locally during the demo run
 ```
 
@@ -253,10 +272,20 @@ pocs/policy_demo/          # Excluded from production package, static gates, and
   errors, exit code `1`, and an untouched YAML output directory.
 - **MCP failures**: Test connection failure, disconnect, and timeout. Verify partial results, no subsequent calls,
   and trace finalization. Verify that controls continue after a tool error from a responding server.
-- **MCP startup**: Test digest pinning, tool allowlisting, non-root execution, default-deny network policy,
-  and safe subprocess diagnostics.
-- **Trace paths**: Test JSON Pointer escaping, explicit array indices, and absent targets. Verify that
-  `trace_redact_paths` overrides `trace_safe_text_paths` on overlap and that credentials and tokens stay redacted.
+- **MCP startup** — Test digest pinning, non-root execution, default-deny network policy, and safe subprocess
+  diagnostics. Verify that both allowlists are enforced before a denied tool can trigger a connection, and that
+  live discovery opens only the selected servers. Verify zero MCP calls when `trial_attempts == 0`.
+- **Evidence arguments and completeness** — Test different argument bindings on the same command, such as a PR
+  listing scoped by repository or assignee. Check that invalid arguments fail live schema validation before the
+  call. Cover a Jira issue lookup by key, a paginated project listing, a complete empty result, and a partial
+  response. Verify that a cached response can pass one control's completeness rule and fail another's.
+  The MCP command handles pagination. Vatuta validates the returned coverage through `complete_when`.
+  Verify that embedded completeness cases are saved and run without a live trial.
+- **Trace paths** — Retain all evidence fields by default, subject to global credential and token redaction.
+  Verify that creation saves a single payload per declaration with the final filters and that discovery carries
+  no extra copy of the payload. On failure before the filters are generated, verify global redaction.
+  Test omitted and empty lists, JSON Pointer escaping, array indices, absent targets, and
+  `trace_redact_paths` precedence over `trace_safe_text_paths` on overlap.
 - **Traces and logs**: Verify independent invocations receive distinct IDs, including successive standalone queries.
   Check that query diagnostics carry the ID on success and validation failure, and that stdout matches the query
   response schema. Verify that a script and its delegated handler share one ID and that guided calls reuse their ID
@@ -276,8 +305,9 @@ pocs/policy_demo/          # Excluded from production package, static gates, and
   choices, a confirmed empty result, a pair not shown to the model, and a changed ID on reload. Verify that one of
   two same-ID files can run by path and that selecting both fails. Assert zero evidence calls on failure.
 - **Creation & Execution (`test_creation.py`, `test_execution.py`, `test_semantic.py`)**: Local catalog in Step 0 &
-  Phase A, immutable `SharedParameterCatalog`, `MISSING_CONSTRUCTION_CONTEXT` aggregation, mandatory `selection_tests`
-  & `criterion_tests`, `Stage E0` pre-flight vs `Stages E1–E3` per-control isolation, MCP container reuse, exact
+  Phase A, immutable `SharedParameterCatalog`, `MISSING_CONSTRUCTION_CONTEXT` aggregation, mandatory
+  `completeness_tests`, `selection_tests`, and `criterion_tests`, `Stage E0` pre-flight and `Stages E1–E3`
+  per-control isolation, MCP container reuse, exact
   evidence cache, `DUPLICATE_SUBJECT_ID`, singleton `llm` with `{{parameters.<name>}}`, self-contained `ControlResult`,
   and `TRACE_WRITE_FAILED` result preservation.
 - **CLI & Agent Skill (`tests/client/test_policy.py`, `tests/policy/test_skill.py`)**:
@@ -297,13 +327,18 @@ pocs/policy_demo/          # Excluded from production package, static gates, and
 2. **Temporary Blog Demonstration (Phase 9, Optional and Local Only)**:
    - Group all tasks from [demo-plan.md](demo-plan.md) into a final optional phase targeting **only
      `pocs/policy_demo/`**.
+   - Prepare the demo configuration against the Phase 10 contract and run the demo after Phase 10 if requested.
 
 ## Documentation Updates
 
 During implementation, update:
 
+- The [control YAML contract](contracts/control-format.md), [operation contract](contracts/operations.md), and
+  [data model](data-model.md) with the catalog, argument bindings, completeness rules, and optional trace filtering.
+- The [reference control](contracts/reference-control.yaml) and `tests/fixtures/policy/` to use the new contract.
+  The feature is pre-production and has no user-created controls.
 - `docs/policy-checker/design.md`, `docs/policy-checker/glossary.md`, and
   `docs/policy-checker/adr-019-file-based-policy-operations.md` (documenting `vatuta policy query`, the Agent Skill in
   `skills/vatuta-policy/`, wildcard `--id`, and nested folder selection in simple, schematic English).
-- `config/vatuta.yaml.example` (generic `policy` section).
+- `config/vatuta.yaml.example` with a generic `policy.evidence_tools` example and the read-only MCP launch safeguards.
 - `README.md`, `RELEASE.md`, and `pyproject.toml` SemVer bump (CLI/Agent Skill usage and lockstep release metadata).

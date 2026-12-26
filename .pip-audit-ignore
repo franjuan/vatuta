@@ -11,3 +11,14 @@
 # CVE-2025-69872: No fix available. Impact limited to the development environment.
 # Revisit when a patched version of the affected dependency is released.
 CVE-2025-69872
+
+# orjson 3.13.0 (latest on PyPI): No fix available as of 2026-12-26.
+# Revisit when a patched version of orjson is released.
+PYSEC-2026-4403
+PYSEC-2026-4404
+PYSEC-2026-4405
+PYSEC-2026-4406
+
+# pillow 13.0.0 (latest on PyPI): No fix available as of 2026-12-26.
+# Revisit when a patched version of pillow is released.
+CVE-2026-137940

@@ -2,7 +2,7 @@
 
 import logging
 import os
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import dspy
 import litellm
@@ -37,7 +37,9 @@ class LLMProviderManager:
         except Exception as e:
             logger.debug("Could not attach VatutaMetricsLogger to litellm: %s", e)
 
-    def validate_backends(self) -> None:
+    def validate_backends(
+        self, backend_name: Optional[str] = None, diagnostics_logger: Optional[logging.Logger] = None
+    ) -> None:
         """Execute broad, non-intrusive pre-flight validation on configured backends.
 
         Validates:
@@ -47,10 +49,20 @@ class LLMProviderManager:
 
         Does NOT make active network probes, ping calls, or test completion prompts.
 
+        Args:
+            backend_name: Validate only this backend, or all configured backends when omitted.
+            diagnostics_logger: Optional logger for backend validation status messages.
+
         Raises:
             LLMConfigurationError: If any backend has invalid configuration or missing credentials.
         """
-        for backend_name, backend_conf in self.config.llm_backends.items():
+        if backend_name is not None and backend_name not in self.config.llm_backends:
+            raise LLMConfigurationError(f"Backend '{backend_name}' not found in llm_backends.")
+        selected_backend = backend_name
+        backends = self.config.llm_backends.items()
+        for backend_name, backend_conf in backends:
+            if backend_name != selected_backend and selected_backend is not None:
+                continue
             model = backend_conf.model
             if "/" not in model:
                 raise LLMConfigurationError(
@@ -78,14 +90,17 @@ class LLMProviderManager:
                     f"in backend '{backend_name}'. Missing keys: {missing}"
                 )
 
-            logger.info("Validated LLM backend '%s' with model '%s'", backend_name, model)
+            (diagnostics_logger or logger).info("Validated LLM backend '%s' with model '%s'", backend_name, model)
 
-    def get_dspy_lm(self, backend_name: str, role: str = "general") -> dspy.LM:
+    def get_dspy_lm(
+        self, backend_name: str, role: str = "general", diagnostics_logger: Optional[logging.Logger] = None
+    ) -> dspy.LM:
         """Instantiate or return cached DSPy language model instance.
 
         Args:
             backend_name: Key of backend in config.llm_backends.
             role: Pipeline role label ('router', 'generator', etc.) for telemetry.
+            diagnostics_logger: Optional logger for model initialization diagnostics.
 
         Returns:
             Configured dspy.LM instance.
@@ -106,16 +121,15 @@ class LLMProviderManager:
         backend_conf = self.config.llm_backends[backend_name]
         kwargs: Dict[str, Any] = dict(backend_conf.extra_kwargs)
 
-        metadata = dict(kwargs.get("metadata", {}))
-        metadata["role"] = role
-        kwargs["metadata"] = metadata
-
+        # The role is not forwarded as request `metadata`: the Gemini API rejects that field as unknown.
         if backend_conf.api_base:
             kwargs["api_base"] = backend_conf.api_base
         if backend_conf.top_p is not None:
             kwargs["top_p"] = backend_conf.top_p
+        if backend_conf.temperature is not None:
+            kwargs["temperature"] = backend_conf.temperature
 
-        logger.info(
+        (diagnostics_logger or logger).info(
             "Instantiating dspy.LM for backend '%s' (role='%s', model='%s')",
             backend_name,
             role,
@@ -124,7 +138,6 @@ class LLMProviderManager:
 
         lm = dspy.LM(
             model=backend_conf.model,
-            temperature=backend_conf.temperature,
             max_tokens=backend_conf.max_tokens,
             **kwargs,
         )

@@ -19,15 +19,18 @@
 
 ---
 
-Vatuta is a **portfolio PoC** that demonstrates how RAG and LLMs can act as a **single source of truth
-for engineering managers**. A manager's constant burden is knowing the status of every task, issue, and
-decision — instantly, accurately, and in full detail. Vatuta ingests knowledge from Jira, Confluence,
-Slack, and other sources into a unified vector knowledge base, making that information queryable in plain
-language from a single CLI.
+Vatuta is a **personal portfolio proof of concept** exploring how AI agents and skills can support
+engineering managers and simplify project management. It brings together utilities that make relevant
+information easier to access, reduce repetitive work, and help managers assess the accuracy and
+consistency of the information they rely on.
 
-> **Why Vatuta?** Being a manager means being responsible for knowing the state of everything, at all
-> times, with full context. Vatuta is a proof of concept showing how a RAG system can reduce that mental
-> load — replacing frantic tab-switching with a single, honest, up-to-date answer.
+From retrieving context across sources such as Jira, Confluence, and Slack to checking work against
+defined policies, Vatuta explores practical ways to support informed decisions and everyday
+management workflows.
+
+> **Why Vatuta?** Management comes with constant demands for context, coordination, and follow-up.
+> Vatuta explores how agentic tools can ease that pressure, giving managers more time and attention
+> for the people, decisions, and work that matter most.
 
 📖 **Project Articles**:
 
@@ -48,6 +51,7 @@ to version 0.5.1, introducing Spec-Kit for SDD, LiteLLM integration, and token-s
 - [Architecture](#architecture)
 - [Tech Stack](#tech-stack)
 - [Quick Start](#quick-start)
+- [Policy Controls](#policy-controls)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Integrations](#integrations)
@@ -242,6 +246,23 @@ just assistant "What tickets are blocking the release?" 20
 ```
 
 ---
+
+## Policy Controls
+
+Configure `policy.evidence_tools` and read-only MCP servers in `config/vatuta.yaml`, then create and check local
+controls. A query uses local YAML files and does not require LLM credentials. Compiled DSPy prompt artifacts load from
+`src/policy/compiled/` by default (overridable via `policy.compiled_prompts_dir`).
+
+```bash
+poetry run vatuta policy create --policy-file policy.md --policy-id release --format json
+poetry run vatuta policy query --id 'release-*' --format json
+poetry run vatuta policy execute --id 'release-*' --parameters '{"repository":"org/repo"}' --format json
+poetry run vatuta policy check "Check the release controls for org/repo" --format json
+```
+
+Controls are stored under `policy.controls_directory`; pass `--controls-dir` to query another directory or
+`--output-dir` when creating controls. Traces use `policy.trace_directory`. The tracked
+[vatuta-policy Agent Skill](skills/vatuta-policy/SKILL.md) exposes the same query, create, and execute handlers.
 
 ## Installation
 
@@ -463,13 +484,19 @@ vatuta/
 ├── src/
 │   ├── client/        # CLI entry point (Typer app)
 │   ├── entities/      # Global Entity Manager (cross-source identity resolution)
+│   ├── llm/           # Centralized LLM provider abstraction and DSPy LM builder
+│   ├── mcp/           # Sandboxed Docker-stdio MCP server runtime
 │   ├── metrics/       # Prometheus metrics collectors
 │   ├── models/        # Pydantic data models (Document, Chunk, Config)
+│   ├── policy/        # Policy validation engine, DSPy signatures, compiled prompts
 │   ├── rag/           # RAG engine, LangGraph agent, Qdrant manager, tools
 │   ├── sources/       # Data source connectors (Jira, Confluence, Slack, GitLab)
 │   └── utils/         # Shared utilities
+├── skills/            # Agent Skills (vatuta-policy)
+├── evals/             # Offline DSPy evaluation and GEPA optimization harness
 ├── tests/             # Unit tests (pytest)
 ├── docs/              # Documentation
+│   ├── policy-checker/# Policy validation engine design, ADRs, and DSPy guide
 │   └── sources/       # Per-source design decisions and configuration reference
 ├── config/            # vatuta.yaml and vatuta.yaml.example
 ├── pocs/              # Proof-of-concept and experimental scripts
@@ -579,7 +606,7 @@ Feature development in Vatuta follows Specification-Driven Development (SDD / BD
 
 The current project is a proof of concept. The following areas represent key opportunities for future enhancement:
 
-- **TODO — Personal-Data Protection**: Define and implement detection and redaction of personal data in traces,
+- **Personal-Data Protection**: Define and implement detection and redaction of personal data in traces,
   results, and error messages across the project.
 
 - **Real-Time Ingestion**: Transitioning from scheduled batch processing to event-driven streaming would enable
@@ -600,17 +627,14 @@ The current project is a proof of concept. The following areas represent key opp
 - **Testing & Validation**: Expand unit test coverage and implement robust validation mechanisms across the
   codebase.
 
-- **Automated Prompt Optimization**: Leverage DSPy to automatically optimize prompts using defined metrics and
-  evaluation samples.
+- **Automated Prompt Optimization**: Policy Checker signatures support offline evaluation and `GEPA` optimization in
+  `evals/policy/`; extending the same pipeline to RAG (`src/rag/`) remains future work.
 
 - **Proactive Agents**: Evolve the assistant from a reactive query-responder to a proactive agent capable of
   responding to system triggers or scheduled events.
 
 - **Comprehensive Security Analysis**: Supplement existing static and dependency scans with a thorough evaluation
   against the OWASP Top 10 for LLMs and Generative AI.
-
-- **Extended LLM Support**: Validate and integrate additional language models once a robust evaluation framework
-  is established.
 
 - **Slack Channel Filtering**: Expose the existing internal support for filtering Slack ingestion by specific
   `channel_ids` through the application configuration and CLI.

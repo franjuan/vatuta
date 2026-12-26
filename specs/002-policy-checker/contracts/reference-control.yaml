@@ -25,12 +25,14 @@ evidence:
   - name: prs
     server: reference
     tool: reference_prs
+    complete_when: "data.complete = true"
     arguments:
       repository:
         parameter: repository
   - name: issues
     server: reference
     tool: reference_issues
+    complete_when: "data.complete = true"
     arguments:
       project:
         parameter: project
@@ -54,6 +56,35 @@ criterion:
     Pull request {descriptive_id} has linked issue status {ticket_status}.
     Link an approved issue or obtain approval for the linked issue before merging.
 test_cases:
+  completeness_tests:
+    - description: The prs response is complete.
+      evidence: prs
+      context:
+        data: {complete: true, items: []}
+        arguments: {repository: example/project}
+        response: {isError: false, content: [], structuredContent: {complete: true, items: []}}
+      expected_complete: true
+    - description: The prs response is partial.
+      evidence: prs
+      context:
+        data: {complete: false, items: []}
+        arguments: {repository: example/project}
+        response: {isError: false, content: [], structuredContent: {complete: false, items: []}}
+      expected_complete: false
+    - description: The issues response is complete.
+      evidence: issues
+      context:
+        data: {complete: true, items: []}
+        arguments: {project: EXAMPLE}
+        response: {isError: false, content: [], structuredContent: {complete: true, items: []}}
+      expected_complete: true
+    - description: The issues response is partial.
+      evidence: issues
+      context:
+        data: {complete: false, items: []}
+        arguments: {project: EXAMPLE}
+        response: {isError: false, content: [], structuredContent: {complete: false, items: []}}
+      expected_complete: false
   selection_tests:
     - description: Joins pull requests with matching issues and preserves null status when missing.
       mock_evidence:

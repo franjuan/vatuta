@@ -1,0 +1,22 @@
+# Provider-neutral fixture configuration for policy tests (no live SaaS, no Docker).
+rag:
+  llm_backends:
+    gemini:
+      model: gemini/gemini-2.5-flash
+  router_backend: gemini
+  generator_backend: gemini
+qdrant:
+  embeddings_model: sentence-transformers/all-MiniLM-L6-v2
+  sparse_embeddings_model: Qdrant/bm25
+sources: {}
+mcp_servers:
+  reference:
+    image: ghcr.io/example/reference-mcp@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    allowed_tools:
+      - "^reference_prs$"
+      - "^reference_issues$"
+policy:
+  controls_directory: data/controls
+  trace_directory: logs/policy
+  evidence_tools:
+    reference: [reference_prs, reference_issues]

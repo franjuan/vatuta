@@ -178,3 +178,7 @@ local.md
 .specify/integrations/
 .specify/extensions/
 .specify/extensions.yml
+
+# Local policy evaluation snapshots and raw uncurated trace extracts
+logs/policy_eval_snapshots/
+evals/policy/raw/

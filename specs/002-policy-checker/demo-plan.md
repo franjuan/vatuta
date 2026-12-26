@@ -66,14 +66,13 @@ selected by changing the backend model identifier and documenting its required c
 
 The required `rag`, `qdrant`, and `sources` sections satisfy the existing configuration schema. Policy commands use
 only the selected LLM backend and MCP evidence sources; they must not start RAG ingestion, download embeddings, or
-connect to Qdrant. No Qdrant server is needed for this demo. Source-specific profiles remain isolated here.
+connect to Qdrant. No Qdrant server is needed for this demo. Source-specific tool configuration stays here.
 
 ```yaml
 rag:
   llm_backends:
     demo:
       model: "gemini/<model-name>"
-      temperature: 0.2
       max_tokens: 2000
   router_backend: "demo"
   generator_backend: "demo"
@@ -124,63 +123,42 @@ policy:
   controls_directory: "pocs/policy_demo/controls"
   trace_directory: "logs/policy_demo"
   trial_attempts: 1
-  evidence_profiles:
-    github.search_pull_requests:
-      contract_reference: "github-mcp-server SearchIssuesOutput single-page completeness"
-      arguments_schema:
-        type: object
-        required: ["query", "page", "perPage"]
-        properties:
-          query: {type: string, minLength: 1}
-          owner: {type: string, minLength: 1}
-          repo: {type: string, minLength: 1}
-          page: {type: integer, const: 1}
-          perPage: {type: integer, minimum: 1, maximum: 100}
-      complete_when: >-
-        arguments.page = 1 and $type(data.items) = "array" and
-        $type(data.total_count) = "number" and data.total_count >= 0 and
-        $floor(data.total_count) = data.total_count and $type(data.incomplete_results) = "boolean" and
-        data.incomplete_results = false and $count(data.items) = data.total_count
-      trace_redact_paths: []
-      trace_safe_text_paths: ["/items/0/title", "/items/0/body", "/items/0/html_url"]
+  evidence_tools:
+    github: [search_pull_requests, list_commits]
+    jira: [jira_search]
+```
 
-    github.list_commits:
-      contract_reference: "github-mcp-server list_commits page-1 under-limit completeness"
-      arguments_schema:
-        type: object
-        required: ["owner", "repo", "sha", "page", "perPage"]
-        properties:
-          owner: {type: string, minLength: 1}
-          repo: {type: string, minLength: 1}
-          sha: {type: string, minLength: 1}
-          page: {type: integer, const: 1}
-          perPage: {type: integer, minimum: 1, maximum: 100}
-      complete_when: >-
-        arguments.page = 1 and $type(data) = "array" and
-        $count(data) < arguments.perPage
-      trace_redact_paths: []
-      trace_safe_text_paths: ["/commit/message", "/html_url"]
+Declare query-specific completeness in the generated controls. These excerpts show the fields
+for each call. The control supplies its argument bindings and embedded `completeness_tests`.
 
-    jira.jira_search:
-      contract_reference: "mcp-atlassian JiraSearchResult single-page JQL completeness"
-      arguments_schema:
-        type: object
-        required: ["jql", "limit"]
-        properties:
-          jql: {type: string, minLength: 1}
-          fields: {type: string}
-          limit: {type: integer, minimum: 1, maximum: 50}
-      complete_when: >-
-        ($not($exists(arguments.page_token)) or arguments.page_token = null) and
-        ($not($exists(arguments.start_at)) or arguments.start_at = 0) and
-        $type(data.issues) = "array" and
-        ($not($exists(data.start_at)) or data.start_at = 0) and
-        ($not($exists(data.next_page_token)) or data.next_page_token = null) and
-        $type(data.total) = "number" and $floor(data.total) = data.total and
-        ((data.total >= 0 and $count(data.issues) = data.total) or
-         (data.total = -1 and $count(data.issues) < arguments.limit))
-      trace_redact_paths: []
-      trace_safe_text_paths: ["/issues/0/key", "/issues/0/summary", "/issues/0/description"]
+```yaml
+evidence:
+  - name: pull_requests
+    server: github
+    tool: search_pull_requests
+    complete_when: >-
+      arguments.page = 1 and $type(data.items) = "array" and
+      $type(data.total_count) = "number" and data.total_count >= 0 and
+      $floor(data.total_count) = data.total_count and $type(data.incomplete_results) = "boolean" and
+      data.incomplete_results = false and $count(data.items) = data.total_count
+  - name: commits
+    server: github
+    tool: list_commits
+    complete_when: >-
+      arguments.page = 1 and $type(data) = "array" and
+      $count(data) < arguments.perPage
+  - name: issues
+    server: jira
+    tool: jira_search
+    complete_when: >-
+      ($not($exists(arguments.page_token)) or arguments.page_token = null) and
+      ($not($exists(arguments.start_at)) or arguments.start_at = 0) and
+      $type(data.issues) = "array" and
+      ($not($exists(data.start_at)) or data.start_at = 0) and
+      ($not($exists(data.next_page_token)) or data.next_page_token = null) and
+      $type(data.total) = "number" and $floor(data.total) = data.total and
+      ((data.total >= 0 and $count(data.issues) = data.total) or
+       (data.total = -1 and $count(data.issues) < arguments.limit))
 ```
 
 ---
@@ -188,8 +166,8 @@ policy:
 Validate the pinned Jira tool contract before enabling the `total = -1` branch: it is a documented cursor-response
 sentinel, not a general fallback. A known nonnegative total must equal the issue count even when the response is shorter
 than the limit. For example, `issues=[]`, `total=5`, `limit=50` is incomplete and must produce ERROR, never
-NOT_APPLICABLE. Missing/wrong-type totals or unknown pagination semantics fail qualification until the profile has a
-documented positive completeness proof. Exercise these cases using local profile fixtures before taking screenshots.
+NOT_APPLICABLE. Missing/wrong-type totals or unknown pagination semantics fail qualification until the control has a
+documented completeness condition. Exercise these cases with local fixtures before taking screenshots.
 
 The standalone template and its setup instructions are planned artifacts, not a claim that policy runtime support or
 live source qualification already exists. Keep the generic loader unchanged; add the approved optional `policy` model
@@ -206,11 +184,11 @@ create manually in ~15 minutes (or via a simple `gh` CLI shell snippet in `pocs/
 
 | Key | Type | Priority | Status | Summary | Description Highlights |
 | --- | --- | --- | --- | --- | --- |
-| `PAY-100` | Story | Medium | `Done` | Bootstrap payments service skeleton | Initial FastAPI service layout and health endpoint. |
-| `PAY-101` | Story | `High` | `In Review` | Enforce idempotency keys on `POST /charges` | Prevent duplicate customer charges on client network retries. |
-| `PAY-102` | Bug | `High` | `Backlog` | Retry transient 502/503 webhook delivery failures | Untriaged backlog item; engineering work not yet approved to start. |
-| `PAY-103` | Task | Medium | `Done` | Enforce TLS 1.2+ on outbound gateway HTTP client | Security hardening task completed and merged to `main`. |
-| `PAY-104` | Story | Low | `In Progress` | Add Prometheus latency histogram for `/charges` | Early spike currently in a draft PR. |
+| `PAY-1` | Story | Medium | `Done` | Bootstrap payments service skeleton | Initial FastAPI service layout and health endpoint. |
+| `PAY-2` | Story | `High` | `In Review` | Enforce idempotency keys on `POST /charges` | Prevent duplicate customer charges on client network retries. |
+| `PAY-3` | Bug | `High` | `Backlog` | Retry transient 502/503 webhook delivery failures | Untriaged backlog item; engineering work not yet approved to start. |
+| `PAY-4` | Task | Medium | `Done` | Enforce TLS 1.2+ on outbound gateway HTTP client | Security hardening task completed and merged to `main`. |
+| `PAY-5` | Story | Low | `In Progress` | Add Prometheus latency histogram for `/charges` | Early spike currently in a draft PR. |
 
 *(Note: Zero `Bug` issues of priority `Highest` are `Done`, intentionally exercising `NOT_APPLICABLE` on Rule 4.)*
 
@@ -218,8 +196,8 @@ create manually in ~15 minutes (or via a simple `gh` CLI shell snippet in `pocs/
 
 Create the repository with three direct linear (non-merge) commits on `main`:
 
-1. `PAY-100: bootstrap payments service structure` — **Compliant** with commit-ticket hygiene.
-2. `PAY-103: enforce TLS 1.2+ on outbound gateway client` — **Compliant** with commit-ticket hygiene.
+1. `PAY-1: bootstrap payments service structure` — **Compliant** with commit-ticket hygiene.
+2. `PAY-4: enforce TLS 1.2+ on outbound gateway client` — **Compliant** with commit-ticket hygiene.
 3. `hotfix: bump gateway read timeout to 15s` — **Non-compliant** (untracked hotfix pushed directly to `main` with no
    `PAY-<digits>` ticket key).
 
@@ -227,10 +205,10 @@ Create the repository with three direct linear (non-merge) commits on `main`:
 
 | PR | Branch | State / Draft | Title | Body Content | Linked Jira Issue |
 | --- | --- | --- | --- | --- | --- |
-| `#1` | `feat/pay-101-idempotency` | Open (`draft: false`) | `feat(PAY-101): validate idempotency keys on charge requests` | Explains change + concrete `## Rollback Plan`: *"Disable `PAYMENTS_IDEMPOTENCY_ENFORCE=false` via config map and restart pods (<2 min); new `idempotency_key` column is nullable and backward-compatible, requiring no schema rollback."* | `PAY-101` (`In Review`, `High`) |
-| `#2` | `fix/pay-102-webhook-retry` | Open (`draft: false`) | `fix(PAY-102): retry transient webhook failures` | Explains retry loop + superficial `## Rollback Plan`: *"TBD - we will revert or figure out a fix if webhooks break in prod."* | `PAY-102` (`Backlog`, `High`) |
+| `#1` | `feat/pay-2-idempotency` | Open (`draft: false`) | `feat(PAY-2): validate idempotency keys on charge requests` | Explains change + concrete `## Rollback Plan`: *"Disable `PAYMENTS_IDEMPOTENCY_ENFORCE=false` via config map and restart pods (<2 min); new `idempotency_key` column is nullable and backward-compatible, requiring no schema rollback."* | `PAY-2` (`In Review`, `High`) |
+| `#2` | `fix/pay-3-webhook-retry` | Open (`draft: false`) | `fix(PAY-3): retry transient webhook failures` | Explains retry loop + superficial `## Rollback Plan`: *"TBD - we will revert or figure out a fix if webhooks break in prod."* | `PAY-3` (`Backlog`, `High`) |
 | `#3` | `chore/timeout-constants` | Open (`draft: false`) | `chore: tune default connection pool constants` | *"Quick adjustment to pool constants observed during local testing."* (No Jira key anywhere.) | None (`null`) |
-| `#4` | `wip/pay-104-metrics` | Open (`draft: true`) | `wip(PAY-104): draft latency histogram` | *"Early WIP draft, do not review yet."* | `PAY-104` (`In Progress`, `Low`) |
+| `#4` | `wip/pay-5-metrics` | Open (`draft: true`) | `wip(PAY-5): draft latency histogram` | *"Early WIP draft, do not review yet."* | `PAY-5` (`In Progress`, `Low`) |
 
 ---
 
@@ -269,8 +247,8 @@ Create the repository with three direct linear (non-merge) commits on `main`:
   `jira.jira_search` (`project = <jira_project>`).
 - **Evaluation Mode**: **Deterministic (CEL)** —
   `subject.jira_key != null && (subject.jira_status == "In Progress" || subject.jira_status == "In Review")`.
-- **Compliant Scenario**: `PR #1` links `PAY-101`, whose Jira status is `In Review` → `COMPLIANT`.
-- **Non-Compliant Scenarios**: `PR #2` links `PAY-102` in `Backlog` → `NON_COMPLIANT`; `PR #3` has no Jira key
+- **Compliant Scenario**: `PR #1` links `PAY-2`, whose Jira status is `In Review` → `COMPLIANT`.
+- **Non-Compliant Scenarios**: `PR #2` links `PAY-3` in `Backlog` → `NON_COMPLIANT`; `PR #3` has no Jira key
   (`jira_key == null`) → `NON_COMPLIANT`. (`PR #4` is `draft: true` and excluded from selection.)
 - **Limitations / Ambiguities**: If a PR references multiple Jira keys, Selection deterministically binds the first
   project key matched in `title` before `body`.
@@ -286,7 +264,7 @@ Create the repository with three direct linear (non-merge) commits on `main`:
 - **Evidence Required & Source**: **GitHub only** — `github.list_commits` (`sha: "main"`, `page: 1`, `perPage: 50`).
 - **Evaluation Mode**: **Deterministic (CEL)** —
   `subject.summary.matches("(^|[^A-Z0-9])" + parameters.jira_project + "-[0-9]+([^0-9]|$)")`.
-- **Compliant Scenario**: Commits `PAY-100: bootstrap...` and `PAY-103: enforce TLS 1.2+...` → `COMPLIANT`.
+- **Compliant Scenario**: Commits `PAY-1: bootstrap...` and `PAY-4: enforce TLS 1.2+...` → `COMPLIANT`.
 - **Non-Compliant Scenario**: Commit `hotfix: bump gateway read timeout to 15s` → `NON_COMPLIANT`.
 - **Limitations / Ambiguities**: `list_commits` lacks a total-count envelope; completeness holds on page 1 only while
   commit count `< perPage` (50). Larger repositories would require an explicit `since`/`until` release window parameter
@@ -307,9 +285,9 @@ Create the repository with three direct linear (non-merge) commits on `main`:
 - **Semantic projection**: Use `subject_paths: ["/pr_body"]` for rollback and mitigation text.
   cannot distinguish a concrete operational mitigation (feature flags, schema compatibility, safe revert steps) from
   placeholder text such as 'Rollback Plan: TBD'."*
-- **Compliant Scenario**: `PR #1` (`PAY-101`, `High`) specifies feature-flag toggle `PAYMENTS_IDEMPOTENCY_ENFORCE=false`
+- **Compliant Scenario**: `PR #1` (`PAY-2`, `High`) specifies feature-flag toggle `PAYMENTS_IDEMPOTENCY_ENFORCE=false`
   and nullable backward-compatible column → `COMPLIANT`.
-- **Non-Compliant Scenario**: `PR #2` (`PAY-102`, `High`) contains a `## Rollback Plan` header but body says `"TBD - we
+- **Non-Compliant Scenario**: `PR #2` (`PAY-3`, `High`) contains a `## Rollback Plan` header but body says `"TBD - we
   will revert or figure out a fix..."` → `NON_COMPLIANT`.
 - **Limitations / Ambiguities**: Live LLM semantic judgment can vary on borderline prose, though clear concrete vs
   `"TBD"` cases evaluate reliably and record full prompt/response attribution in the invocation trace.
@@ -343,23 +321,23 @@ Create the repository with three direct linear (non-merge) commits on `main`:
      project PAY"`).
    - Decomposes the 4 obligations into 4 rules, reuses shared parameter names (`github_owner`, `github_repo`,
      `jira_project`) via `SharedParameterCatalog`, explores live MCP responses via bounded JSONata projections, verifies
-     every rule's `selection_tests` and `criterion_tests` plus 1 live trial, and saves 4 `<id>.yaml` controls into
+     every rule's completeness, selection, and criterion tests plus 1 live trial, and saves 4 `<id>.yaml` controls into
      `pocs/policy_demo/controls/`.
 2. **Prompt Check (`vatuta policy check "<prompt>"`) & Direct Execution (`vatuta policy execute`)**:
    - Step 1 selects all 4 controls from `pocs/policy_demo/controls/` via `ClientControlQuery` and merges shared
      parameters deterministically.
    - Step 2 extracts `github_owner`, `github_repo`, and `jira_project` from the natural-language prompt and calls
      `PolicyService.execute`.
-   - `PolicyService.execute` invokes `github` and `jira` Docker MCP containers read-only, proves completeness via
-     `policy.evidence_profiles`, runs JSONata selections, runs deterministic CEL for Rules 1, 2, 4 and DSPy semantic
-     judgment for Rule 3, and renders Rich tables and trace URIs.
+   - `PolicyService.execute` calls read-only GitHub and Jira MCP tools authorized by `policy.evidence_tools`, checks
+     each control's completeness condition, and runs JSONata selection. It uses CEL for Rules 1, 2, and 4 and
+     DSPy for Rule 3. The CLI renders Rich tables and trace URIs.
 
 ### Expected Demo Outcomes Summary
 
 | Rule | Mode | Evaluated Subjects (`--result-filter all`) | Default Output (`--result-filter violations`) |
 | --- | --- | --- | --- |
 | `pr-jira-traceability` | `deterministic` | `PR #1`: `COMPLIANT`; `PR #2`: `NON_COMPLIANT`; `PR #3`: `NON_COMPLIANT` (`PR #4` draft excluded) | Findings: `PR #2`, `PR #3` |
-| `commit-ticket-prefix` | `deterministic` | `c1 (PAY-100)`: `COMPLIANT`; `c2 (PAY-103)`: `COMPLIANT`; `c3 (hotfix)`: `NON_COMPLIANT` | Finding: `c3 (hotfix)` |
+| `commit-ticket-prefix` | `deterministic` | `c1 (PAY-1)`: `COMPLIANT`; `c2 (PAY-4)`: `COMPLIANT`; `c3 (hotfix)`: `NON_COMPLIANT` | Finding: `c3 (hotfix)` |
 | `high-priority-rollback-plan` | `llm` | `PR #1`: `COMPLIANT`; `PR #2`: `NON_COMPLIANT` | Finding: `PR #2` |
 | `critical-incident-postmortem-link` | `deterministic` | `[]` → Control outcome `NOT_APPLICABLE` | Outcome: `NOT_APPLICABLE` (0 findings, 0 errors) |
 
@@ -371,7 +349,7 @@ Run locally from the repository root after implementation is complete and `.env`
 are configured:
 
 1. **Screenshot 1 — Real Development Context (Jira + GitHub UI)**:
-   - Capture the Jira `PAY` board/issues (`PAY-100`..`PAY-104` showing `PAY-101` `In Review` vs `PAY-102` `Backlog`)
+   - Capture the Jira `PAY` board/issues (`PAY-1`..`PAY-5` showing `PAY-2` `In Review` vs `PAY-3` `Backlog`)
      side by side with GitHub's Pull Requests list (`PR #1`..`PR #4`) and `main` commit history.
 2. **Screenshot 2 — Natural-Language Policy & Step-by-Step Control Creation**:
    - Display `pocs/policy_demo/policy.md` and run:
@@ -402,7 +380,7 @@ are configured:
 5. **Screenshot 5 — Full Audit View (`--result-filter all`)**:
    - Run `vatuta --config pocs/policy_demo/vatuta.demo.yaml policy execute --policy-id change-governance-demo
      --parameters '{"github_owner":"<owner>","github_repo":"vatuta-payments-demo","jira_project":"PAY"}'
-     --result-filter all` to show both `COMPLIANT` (`PR #1`, `PAY-100`, `PAY-103`) and `NON_COMPLIANT` subjects.
+     --result-filter all` to show both `COMPLIANT` (`PR #1`, `PAY-1`, `PAY-4`) and `NON_COMPLIANT` subjects.
 6. **Screenshot 6 — Auditable Sanitized Trace Inspection**:
    - Inspect the execution trace under `logs/policy_demo/<invocation_id>/` showing recorded MCP calls, completeness
      proofs, and Rule 3's semantic evaluation prompt/verdict correlation.

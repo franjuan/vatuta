@@ -60,7 +60,7 @@ rag:
 | Parameter | Type | Required | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `model` | `str` | Yes | - | Provider/model string in `provider/model_name` format |
-| `temperature` | `float` | No | `0.7` | Sampling temperature between `0.0` and `2.0` |
+| `temperature` | `float` | No | unset | Optional sampling temperature between `0.0` and `2.0`; omit it for Gemini 3.6+ (deprecated, ignored) |
 | `max_tokens` | `int` | No | `2048` | Maximum output tokens (must be > 0) |
 | `api_base` | `str` | No | `None` | Custom API base URL (useful for local or self-hosted models) |
 | `top_p` | `float` | No | `None` | Nucleus sampling parameter between `0.0` and `1.0` |
@@ -129,4 +129,7 @@ Vatuta automatically instruments all LLM invocations using Prometheus:
 | `vatuta_llm_tokens_total` | Counter | `provider`, `role`, `model`, `token_type` | Tokens (`prompt`, `completion`) |
 | `vatuta_llm_calls_total` | Counter | `provider`, `role`, `model`, `status` | Total call count (`success`, `failure`) |
 
-Metrics are recorded asynchronously with minimal overhead (< 5ms per call).
+Metrics are recorded asynchronously with minimal overhead (< 5ms per call). For Policy Checker per-signature DSPy
+metrics (`policy_llm_calls_total`, `policy_llm_duration_seconds`, `policy_llm_tokens_total`), see
+[docs/observability.md](observability.md#policy-engine--dspy-signature-metrics). For offline GEPA optimization,
+`LLMProviderManager` supplies `task_lm` and `reflection_lm` without forcing `temperature` on Gemini 3.6+ models.

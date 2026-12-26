@@ -2,14 +2,13 @@ rag:
   llm_backends:
     gemini_flash:
       model: "gemini/gemini-3.8-flash"
-      temperature: 0.2
+      # temperature is optional; Gemini 3.6+ deprecates it (ignored today, HTTP 400 in future models)
       max_tokens: 800
       # top_p: 0.95
       # api_base: null
       # extra_kwargs: {}
     gemini_pro:
       model: "gemini/gemini-3.1-pro-preview"
-      temperature: 0.2
       max_tokens: 2000
       # top_p: 0.95
       # api_base: null
@@ -108,3 +107,23 @@ mcp_servers:
     # Optional volume bind mounts (list of [host_path, container_path, "ro"]):
     # mounts:
     #   - ["/tmp/vatuta-mcp-data", "/workspace", "ro"]
+
+# Policy validation engine (docs/policy-checker/design.md). All keys are optional; defaults are shown.
+# Each evidence tool must be explicitly listed by name under its configured MCP server.
+# The server must exist under `mcp_servers` with a digest-pinned image and an explicit `allowed_tools` list.
+policy:
+  controls_directory: data/controls        # nested <id>.yaml control files (override with --controls-dir)
+  trace_directory: logs/policy             # sanitized invocation traces (kept until deleted manually)
+  # creation_backend: gemini               # llm_backends key for `create` (default: rag.generator_backend)
+  # evaluation_backend: gemini             # llm_backends key for `check` and `mode: llm` criteria
+  trial_attempts: 1                        # default live trial attempts at creation (0 = synthetic tests only)
+  discovery_max_queries: 5                 # bounded JSONata exploration queries per rule
+  discovery_max_output_bytes: 4096         # per-query output budget ([TRUNCATED] marker inside the budget)
+  check_max_filter_queries: 3              # guided `check` search queries before confirmation is required
+  check_max_output_bytes: 4096             # per-query output budget for guided `check`
+  # redact_prompt_samples: true            # redact sensitive prompt/response samples in traces (default: true)
+  # compiled_prompts_dir: null             # override compiled DSPy prompts dir (default: src/policy/compiled/)
+  # capture_eval_dir: null                 # opt-in directory for sanitized offline evaluation snapshots
+  evidence_tools: {}
+  # evidence_tools:
+  #   my_server: [my_read_only_tool]

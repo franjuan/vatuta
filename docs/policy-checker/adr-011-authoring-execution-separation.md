@@ -53,4 +53,5 @@ Keep interpretation in a reviewable authoring process and make repeated checks r
 
 ## Related Artifacts
 
-See the [design](design.md), [glossary](glossary.md), and [interview record](interview.md).
+See the [design](design.md), [glossary](glossary.md), [ADR-020](adr-020-dspy-prompt-optimization.md), and
+[interview record](interview.md).

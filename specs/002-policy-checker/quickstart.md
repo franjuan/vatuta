@@ -1,7 +1,7 @@
 # Policy Validation Engine: Minimal E2E Acceptance Quickstart (Schematic)
 
 **Date**: 2026-11-21
-**Status**: Acceptance guide for the planned hermetic tests. Run the commands after implementation.
+**Status**: Acceptance guide for the implemented hermetic tests.
 
 ## 1. Purpose & Boundaries
 
@@ -18,7 +18,7 @@
 
 - **Environment**: Python 3.12 or 3.13 via Poetry (`poetry run pytest -q`).
 - **Standalone Fixture Config (`tests/fixtures/policy/vatuta.yaml`)**:
-  - Includes required `rag`, `qdrant`, empty `sources`, and local reference MCP profiles (`reference_prs`,
+  - Includes required `rag`, `qdrant`, empty `sources`, and local MCP evidence tools (`reference_prs`,
     `reference_issues`).
   - Uses temporary `controls_directory` (with nested subfolder support) and `trace_directory`.
   - Deterministic `query` and `execute` must NOT initialize RAG, embeddings, Qdrant, or LLM backends.
@@ -53,7 +53,7 @@
      - Args: `--policy-id acceptance-change-mgmt`, `--construction-context "Repository example/project; issues in
        project EXAMPLE."`, `--tag acceptance`, `--trial-attempts 0`, `--output-dir <tmp_controls>/team-a`,
        `--format json`.
-     - Runs real creation pipeline and synthetic `selection_tests` + `criterion_tests` with zero MCP calls.
+     - Runs real creation pipeline and synthetic completeness, selection, and criterion tests with zero MCP calls.
   2. **Search & Inspect Parameters (`query` / `skills/vatuta-policy/scripts/query.py`)**:
      - Args: `--controls-dir <tmp_controls>`, `--id "acceptance-change-mgmt-*"`, `--glob "team-a/*.yaml"`,
        `--include-merged-parameters`.

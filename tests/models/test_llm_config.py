@@ -37,6 +37,10 @@ class TestLLMConfig(unittest.TestCase):
         )
         self.assertEqual(conf.model, "gemini/gemini-1.5-pro")
 
+    def test_llm_backend_config_temperature_defaults_to_none(self) -> None:
+        """Verify temperature is optional and unset by default."""
+        self.assertIsNone(LLMBackendConfig(model="gemini/gemini-3.8-flash").temperature)
+
     def test_llm_backend_config_invalid_model_format(self) -> None:
         """Verify model string must conform to provider/model_name."""
         with self.assertRaises(ValidationError):

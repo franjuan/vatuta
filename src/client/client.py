@@ -14,6 +14,7 @@ from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
+from src.client.policy import app as policy_app
 from src.entities.manager import EntityManager
 from src.llm.errors import LLMError
 from src.llm.provider import LLMProviderManager
@@ -28,6 +29,7 @@ from src.utils.logging_config import setup_logging
 logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="Vatuta - Virtual Assistant for Task Understanding, Tracking & Automation")
+app.add_typer(policy_app, name="policy")
 console = Console()
 
 
@@ -115,7 +117,7 @@ def main(
     verbose: bool = typer.Option(False, "--verbose", help="Enable verbose logging (DEBUG level)"),
 ) -> None:
     """Vatuta - Virtual Assistant for Task Understanding, Tracking & Automation."""
-    setup_logging(config_path=log_config, verbose=verbose)
+    setup_logging(config_path=log_config, verbose=verbose, policy=ctx.invoked_subcommand == "policy")
 
     # Load config
     cfg = ConfigLoader.load(config)
@@ -123,7 +125,7 @@ def main(
     # Ensure data directory exists
     Path(data).mkdir(parents=True, exist_ok=True)
 
-    provider_manager = _run_preflight_validation(cfg)
+    provider_manager = None if ctx.invoked_subcommand == "policy" else _run_preflight_validation(cfg)
 
     # Initialize state in context
     ctx.obj = State(config=cfg, data_dir=data, verbose=verbose, provider_manager=provider_manager)

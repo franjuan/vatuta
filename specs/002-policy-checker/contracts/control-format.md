@@ -20,10 +20,10 @@
 | --- | --- |
 | Identity | `id` (`f"{policy_id}-{rule_id}"`), `description`, `tags` (`list[str]`), `source: {policy, rule, excerpt}`. |
 | Parameters | Map of `{description, value_schema, required?, construction_value?, default?}`. May be empty. |
-| Evidence | Non-empty list of `{name, server, tool, arguments}` with unique `name`s in the control. |
+| Evidence | Non-empty list of uniquely named calls with `server`, `tool`, `arguments`, and `complete_when`. |
 | Selection | JSONata expression string over `{evidence, parameters}`. |
 | Criterion | Both modes require `violation_message`. See the criterion context below for mode-specific fields. |
-| Test Cases | `test_cases: {selection_tests: [...], criterion_tests: [...]}` (mandatory, verified during creation). |
+| Test Cases | Mandatory `completeness_tests`, `selection_tests`, and `criterion_tests`, verified during creation. |
 | Creation Check | `{trial: "skipped" \| "passed", criterion_executed: bool, outcome?: "NOT_APPLICABLE"}`. |
 
 ## 3. Parameter, Evidence & Expression Bindings
@@ -39,10 +39,17 @@
 - **Evidence Argument Bindings**:
   - Each argument in `evidence[].arguments` is either `{literal: <JSON>}` or `{parameter: <declared_name>}` (whole-value
     binding, no string template inside evidence arguments).
-  - If a bound optional parameter is absent after resolution, omit that argument. Keep explicit JSON null values.
-    The evidence profile and live tool schema still validate the final argument object before the call.
-  - Step 0 and Phase A validate against local `policy.evidence_profiles` only; live MCP `inputSchema` validation runs
-    before calling tools in Phase B (`trial_attempts > 0`) and `execute` (`Stage E1`).
+  - Omit arguments bound to absent optional parameters. Keep explicit JSON null values. Validate the resolved
+    argument object against the live MCP `inputSchema` before each call.
+  - Step 0 and Phase A use the exact local `policy.evidence_tools` catalog and server launch requirements.
+    Live tool schema validation runs in Phase B when `trial_attempts > 0` and in execution at Stage E1.
+- **Completeness and Trace Paths**
+  - Each call declares a JSONata `complete_when` over `{data, arguments, response}`. Only strict boolean
+    `true` permits selection. The MCP command handles pagination when requested scope requires it.
+    A partial response yields `EVIDENCE_INCOMPLETE`.
+  - Optional `trace_safe_text_paths` and `trace_redact_paths` are RFC 6901 JSON Pointers into the evidence payload.
+    A non-empty safe-text list masks other text. Explicit redaction wins on overlap. Empty or omitted lists
+    preserve all fields subject to global credential and token redaction.
 - **Selection Context (JSONata)**:
   - Root context: `{evidence: {<name>: <normalized_json>}, parameters: {<name>: <resolved_value>}}` (scoped to this
     control's declared parameters).
@@ -67,6 +74,11 @@ Reject expression evaluation, method calls, and dunder or Python attribute acces
 
 Mandatory for every control (executed and required to pass even when `trial_attempts == 0`):
 
+- **`completeness_tests`**
+  - Each case declares a `description`, an `evidence` name, a simulated `context: {data, arguments, response}`,
+    and a boolean `expected_complete`. The context uses the same shape as the live completeness evaluator.
+  - Include a complete and an incomplete case for each evidence declaration. Compare whether the expression
+    returns strict boolean `true` with `expected_complete`.
 - **`selection_tests`**:
   - Fields: `description`, `mock_evidence`, optional `parameters`, and either `expected_outcome: "NOT_APPLICABLE"` or
     `expected_subjects` (list of valid `Subject` dicts with non-whitespace `id`/`descriptive_id` and unique `id`s).
@@ -97,16 +109,16 @@ Mandatory for every control (executed and required to pass even when `trial_atte
   - Strict boolean `true` -> `COMPLIANT`, `false` -> `NON_COMPLIANT`.
   - Non-boolean, exception, or mismatched `subject_ref` -> `ERROR` (never coerced via truthiness).
 
-## 6. Reference Evidence Fixtures & Live Profile Examples
+## 6. Reference Evidence Fixtures & Live Completeness Examples
 
 - **Hermetic Test Fixtures (`tests/fixtures/policy/`)**:
   - Use provider-neutral fixture tools `reference_prs` and `reference_issues` with `complete_when: "data.complete =
     true"`.
   - Canonical PRs: `101` (`Approved` issue -> `COMPLIANT`), `102` (`Pending` issue -> `NON_COMPLIANT`), `103` (no issue,
     `ticket_status: null` -> `NON_COMPLIANT`).
-- **Live Tool Completeness Profiles (`policy.evidence_profiles` — Configuration Only)**:
-  - Core `src/policy/` has zero GitHub/Jira code. Live profiles in `pocs/policy_demo/vatuta.demo.yaml` use JSONata
-    `complete_when` proofs:
+- **Live Completeness Conditions**
+  - The demo configuration authorizes tools through `policy.evidence_tools`. The demo controls declare JSONata
+    `complete_when` conditions based on the expected scope and tool contract.
     - GitHub `search_pull_requests`: Page 1, `items` array, `total_count >= 0`, `total_count = $count(items)`,
       `incomplete_results = false`.
     - GitHub `list_commits`: Page 1, explicit `perPage > 0`, `data` array, `$count(data) < arguments.perPage`.

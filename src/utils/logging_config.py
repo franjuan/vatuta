@@ -6,6 +6,7 @@ Provides YAML dictConfig setup and stream adapters for capturing external proces
 import io
 import logging
 import logging.config
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -99,13 +100,14 @@ class LoggerWriter(io.TextIOBase):
         return False
 
 
-def setup_logging(config_path: Optional[str] = None, verbose: bool = False) -> None:
+def setup_logging(config_path: Optional[str] = None, verbose: bool = False, policy: bool = False) -> None:
     """Configure Python logging using YAML dictConfig or basic fallback with Rich tracebacks.
 
     Args:
         config_path (Optional[str]): Path to the YAML logging configuration file.
             Defaults to "config/logging.yaml".
         verbose (bool): If True, forces root and 'src' loggers to DEBUG level.
+        policy (bool): Route policy diagnostics to stderr without propagating them to stdout.
     """
     target_path = Path(config_path) if config_path else Path("config/logging.yaml")
 
@@ -144,3 +146,16 @@ def setup_logging(config_path: Optional[str] = None, verbose: bool = False) -> N
         # Also ensure console handlers allow DEBUG
         for handler in logging.getLogger().handlers:
             handler.setLevel(logging.DEBUG)
+    target = logging.getLogger("src.policy")
+    previous = [handler for handler in target.handlers if getattr(handler, "_vatuta_policy_handler", False)]
+    for handler in previous:
+        target.removeHandler(handler)
+        handler.close()
+    if policy:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.__dict__["_vatuta_policy_handler"] = True
+        target.handlers = [handler]
+        target.setLevel(logging.DEBUG if verbose else logging.INFO)
+        target.propagate = False
+    elif previous:
+        target.propagate = True

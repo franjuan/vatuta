@@ -33,7 +33,10 @@ the strict `ControlDefinition` model.
 | Semantic evaluation | Rendered condition, correlation token, and values selected by `subject_paths`. |
 
 Strip scripts from external HTML in a copy of the projected input. Keep plain text as data and verify generated
-policy excerpts against the submitted policy text. Validate model outputs before authorizing any tool call.
+policy excerpts against the submitted policy text. Validate model outputs before authorizing any tool call. Compiled
+DSPy artifacts (`src/policy/compiled/` or `policy.compiled_prompts_dir`) must never embed raw external repository or
+issue text in `demos`, and each `llm_calls` trace entry records `call_id`, `prompt_version`, `demo_count`, and
+downstream `validation` outcomes.
 
 ## 1. Create — `PolicyService.create` (`policy_create`)
 
@@ -70,7 +73,7 @@ trials. Returns controls only when all rules succeed (`controls: []` on any fail
 
 1. **Step 0 (Pre-flight & Local Tool Catalog)**:
    - Validate non-empty `policy_text`; resolve `policy_id` and `trial_attempts`.
-   - Build tool catalog from local `policy.evidence_profiles` only (no MCP connection in Step 0 or Phase A).
+   - Build the tool catalog from local `policy.evidence_tools` without connecting to MCP in Step 0 or Phase A.
 2. **Step 1 (Policy Decomposition — `PolicyDecompositionSignature`)**:
    - Split `policy_text` into atomic normative rules whenever obligations can fail independently or represent separate
      violations.
@@ -89,10 +92,12 @@ trials. Returns controls only when all rules succeed (`controls: []` on any fail
      `policy.discovery_max_queries` (`5`) JSONata queries over `{"evidence", "parameters"}`, truncating each output to
      `policy.discovery_max_output_bytes` (`4096` bytes + `[TRUNCATED]`). Return query errors/missing within budget; stop
      early on `done=True`.
-   - **Step 2.3 (Selection & `selection_tests`)**: Build `selection` and `test_cases.selection_tests` (at least 1
-     populated and 1 `NOT_APPLICABLE` case). Normalize `{...}` to `[{...}]`, require non-whitespace
-     `id`/`descriptive_id`, reject `DUPLICATE_SUBJECT_ID`, resolve test parameters (`test_case.parameters` -> `default`
-     -> `construction_value`), and run `selection_tests` (mandatory) + live selection (`trial_attempts > 0`).
+   - **Step 2.3 (Completeness and Selection)** — Generate each evidence declaration's `complete_when`, optional
+     trace paths, and `test_cases.completeness_tests` alongside `selection` and `selection_tests`. Run both test
+     groups even when `trial_attempts=0`. Check completeness before running live selection. Include a populated
+     and a `NOT_APPLICABLE` selection case. Normalize `{...}` to `[{...}]`, require non-whitespace
+     `id`/`descriptive_id`, reject `DUPLICATE_SUBJECT_ID`, and resolve test inputs in this order:
+     `test_case.parameters`, `default`, `construction_value`.
    - **Step 2.4 (Criterion & `criterion_tests`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and
      `test_cases.criterion_tests` (at least 1 `COMPLIANT` and 1 `NON_COMPLIANT` case). Run `criterion_tests`
      (mandatory, via CEL or LLM with `{{parameters.<name>}}` substitution) + live criterion (`trial_attempts > 0`).
@@ -103,6 +108,9 @@ trials. Returns controls only when all rules succeed (`controls: []` on any fail
    - Synthetic failures share the per-rule attempt budget with live failures. With `trial_attempts=0`, run the
      mandatory synthetic tests once and skip live MCP. With `trial_attempts=1`, run one attempt without a retry.
      If the final attempt fails, service creation returns `controls: []`.
+   - Discovery and trial share evidence in memory. Persist each response once per evidence declaration and
+     apply the final trace paths before writing it. If creation fails before defining the paths, apply global
+     credential and token redaction.
 
 ### Client YAML Saving Behavior (`create`)
 
@@ -171,8 +179,10 @@ Execute inline `ControlDefinition` objects with explicit parameters and declared
    - Zero MCP or LLM calls occur if Stage E0 fails.
 2. **Stage E1 (Per-Control Evidence & Completeness)**:
    - Reuse started `MCPServer` containers and exact `(server, tool, resolved_arguments)` evidence cache across controls.
-   - Validate `evidence_profile`, tool allowlist, `arguments_schema`, discovered live `inputSchema`, JSON payload, and
-     `complete_when == True` per control.
+   - Enforce `policy.evidence_tools`, the server's `allowed_tools`, and launch safeguards before connecting.
+     Validate arguments against live `inputSchema` before the call and normalize the JSON response.
+   - Evaluate each declaration's `complete_when` on every use, including cache hits. The command handles any
+     required pagination. A partial response yields `EVIDENCE_INCOMPLETE`.
    - Fail only the affected control on tool response, schema, parsing, or completeness errors.
    - A required MCP connection failure, disconnect, or response timeout adds a top-level
      `MCP_SERVER_UNAVAILABLE` at stage `evidence`, identifies the server in the message, and stops further work.
