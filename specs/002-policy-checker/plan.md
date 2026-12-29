@@ -13,39 +13,32 @@
     tools `policy_create`, `policy_execute`, and `resources/read`).
   - Manages zero `.yaml` files, directories, or globs. MCP server transport (`vatuta policy serve`) is deferred.
 - **2. Step-by-Step Creation Pipeline (`PolicyService.create`)**:
-  - **Step 0 (Pre-flight & Local Tool Catalog)** — Validate `policy_text`. Build the catalog from
+  - **Step 0 (Pre-flight & Local Tool Catalog)**: Validate `policy_text`. Build the catalog from
     `policy.evidence_tools`, a map from server names to lists of exact read-only tool names. Verify the selected
-    tools against the configured servers, their `allowed_tools`, and the launch safeguards before connecting.
-    Step 0 and Phase A use local MCP configuration. `trial_attempts == 0` skips all MCP calls during creation.
-    Introduce the new catalog first. Remove `policy.evidence_profiles`, `EvidenceProfile`, and
-    the duplicate `arguments_schema` after creation, execution, and tracing use the new fields.
+    tools against configured servers, `allowed_tools`, and launch safeguards before connecting.
+    `trial_attempts == 0` skips all MCP calls during creation.
   - **Step 1 (Decomposition — `PolicyDecompositionSignature`)**: Split policy into atomic rules whenever conditions can
     fail independently or represent distinct violations (`NO_NORMATIVE_RULES` if zero). Assign deterministic slug `id`:
     `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed).
-  - **Step 2, Phase A (All-Rules Step 2.1 Sweep)**: Declare evidence and minimum necessary parameters (`parameters: {}`
-    allowed) across `r_1..r_N` with incremental `SharedParameterCatalog`. Two rules share a parameter name only when
-    `value_schema`, `construction_value`, and `default` match; shared entries are immutable in later rules and retries.
-    Validate a draft evidence call with its `name`, `server`, `tool`, and argument bindings to parameters or literals.
-    Use the MCP `inputSchema` as the tool argument contract during live calls.
-    When `trial_attempts > 0`, collect and return **all** `MISSING_CONSTRUCTION_CONTEXT` errors at once before starting
-    any MCP server.
-  - **Step 2, Phase B (Per-Rule Steps 2.2–2.5 with Fail-Fast)**:
-    - **Step 2.2 (`trial_attempts > 0`)** — Connect only to selected servers. Use the metadata from `list_tools` for
-      the selected commands, validate the resolved arguments against live `inputSchema`, and keep each successful
-      JSON response in memory as a discovery sample. Run up to `policy.discovery_max_queries` (`5`) JSONata queries
-      over `{"evidence", "parameters"}` with outputs capped at `policy.discovery_max_output_bytes` (`4096` bytes,
-      marked `[TRUNCATED]` when clipped). Stop early on `done=True`.
-    - **Step 2.3 (`RuleSelectionSignature`)** — Generate `selection`, `selection_tests`, and per-call
-      `complete_when` expressions, optional trace paths, and `completeness_tests`. Build the final
-      `EvidenceDeclaration` from the draft and the authored fields. Make `complete_when` required in the same
-      implementation change that switches Step 2.1 to draft validation. Persist the tests in `test_cases`.
-      Evaluate each completeness case against its simulated `{data, arguments, response}` even without a live trial.
-      When enabled, require the cached live evidence to pass completeness before selection and criterion. Keep
-      selection checks for `[obj]` normalization, non-whitespace `id` / `descriptive_id`, and `DUPLICATE_SUBJECT_ID`.
-    - **Step 2.4 (`RuleCriterionSignature`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and mandatory
-      `criterion_tests` (CEL or `SemanticCriterionSignature` with `{{parameters.<name>}}` substitution).
-    - **Step 2.5 (Retry & Fail-Fast)**: When `trial_attempts > 1` and Steps 2.2–2.4 fail, retry from Step 2.1 with full
-      stage context and cached MCP evidence; abort immediately (Fail-Fast) if any rule exhausts its attempts.
+  - **Step 2 (Preliminary Policy Parameters — `PolicyParametersSignature`)**: Propose a seed catalog of atomic control
+    parameters (never f-strings/templates; restrictive RE2 `pattern` regex on string identifiers; extra unused
+    candidates allowed) from `policy_text`, `construction_context`, and `tools`.
+  - **Step 3 (Per-Rule Isolated Pipeline `r_1..r_N` with Fail-Fast)**:
+    - **3.1 (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for `r_i`.
+    - **Selective Schema Lookup (`trial_attempts > 0`)**: Connect lazily to selected servers and fetch/cache
+      `list_tools()` metadata solely for the tools chosen in 3.1 (`{}` when `trial_attempts == 0`).
+    - **3.2 (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` using `literal`, `parameter`, or safe
+      `{param}` `template` bindings against the live `inputSchema`. Interpolated string parameters require a
+      restrictive, non-wildcard RE2 `pattern` (or `enum` / `const`). Declare atomic `new_parameters` only when needed;
+      stage additions locally and commit to the working catalog only when `r_i` succeeds.
+    - **3.3 (Evidence Retrieval, Discovery & Authoring)**: When `trial_attempts > 0`, verify required trial values
+      before calling `call_tool`, fetch cached MCP samples, and run bounded JSONata discovery (`discovery_max_queries`,
+      `discovery_max_output_bytes`). Author `complete_when`, trace paths, `selection`, `criterion`, and mandatory
+      synthetic tests, and run live trials.
+    - **3.4 (Retry & Fail-Fast)**: When `trial_attempts > 1` and Step 3 fails, discard tentative additions and retry
+      the rule from 3.1 with feedback and cached metadata/evidence; abort (`controls: []`) when attempts are exhausted.
+  - **Step 4 (Deterministic Pruning)**: Remove parameters not referenced in `evidence`, `selection`, or `criterion`
+    from each `ControlDefinition.parameters` and `test_cases.*.parameters`.
 - **3. Stateless Execution Pipeline (`PolicyService.execute`)**:
   - **Stage E0 (Whole-Request Pre-Flight)**: Validate non-empty unique `controls`, shared parameter compatibility,
     required parameters present (`MISSING_PARAMETER`, Exit `2`), and `value_schema` conformance

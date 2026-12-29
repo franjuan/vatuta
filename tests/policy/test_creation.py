@@ -10,9 +10,11 @@ from dspy import Prediction
 from src.policy.config import PolicyConfig
 from src.policy.creation import (
     _discover,
-    collect_declarations,
+    bind_rule_evidence,
+    collect_preliminary_parameters,
     create_controls,
     decompose_policy,
+    select_rule_tools,
     validate_synthetic_tests,
 )
 from src.policy.invocation_context import InvocationContext
@@ -22,9 +24,11 @@ from src.policy.policy_error import PolicyError
 from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
 from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
 from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from src.policy.signatures.policy_parameters import PolicyParametersSignature
 from src.policy.signatures.rule_criterion import RuleCriterionSignature
-from src.policy.signatures.rule_evidence_and_parameters import RuleEvidenceAndParametersSignature
+from src.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
 from src.policy.signatures.rule_selection import RuleSelectionSignature
+from src.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
 from tests.policy.fake_mcp_server import FakeMCPServer, completeness_prediction, draft_evidence, selection_prediction
 
 
@@ -76,9 +80,19 @@ def test_authoring_signatures_separate_data_and_structured_outputs() -> None:
     signatures: list[tuple[type[dspy.Signature], set[str], set[str]]] = [
         (PolicyDecompositionSignature, {"policy_text", "construction_context"}, {"rules"}),
         (
-            RuleEvidenceAndParametersSignature,
-            {"rule", "catalog", "tools", "tool_metadata", "construction_context", "feedback"},
-            {"parameters", "evidence"},
+            PolicyParametersSignature,
+            {"policy_text", "construction_context", "tools"},
+            {"parameters"},
+        ),
+        (
+            RuleToolSelectionSignature,
+            {"rule", "tools", "feedback"},
+            {"selected_tools"},
+        ),
+        (
+            RuleEvidenceBindingsSignature,
+            {"rule", "catalog", "selected_tools", "tool_metadata", "construction_context", "feedback"},
+            {"new_parameters", "evidence"},
         ),
         (
             EvidenceDiscoverySignature,
@@ -87,17 +101,17 @@ def test_authoring_signatures_separate_data_and_structured_outputs() -> None:
         ),
         (
             EvidenceCompletenessSignature,
-            {"rule", "parameters", "evidence", "observations", "tool_metadata"},
+            {"rule", "parameters", "evidence", "observations", "tool_metadata", "feedback"},
             {"evidence_checks", "completeness_tests"},
         ),
         (
             RuleSelectionSignature,
-            {"rule", "parameters", "evidence", "observations", "tool_metadata"},
+            {"rule", "parameters", "evidence", "observations", "tool_metadata", "feedback"},
             {"selection", "selection_tests"},
         ),
         (
             RuleCriterionSignature,
-            {"rule", "parameters", "selection", "selection_tests"},
+            {"rule", "parameters", "selection", "selection_tests", "feedback"},
             {"criterion", "criterion_tests"},
         ),
     ]
@@ -190,69 +204,115 @@ def test_decomposition_accepts_whitespace_normalized_excerpt() -> None:
     assert len(result) == 1
 
 
-def test_declaration_sweep_reports_all_missing_trial_values(
-    policy_config: PolicyConfig, reference_control_dict: dict[str, Any]
-) -> None:
-    """Missing trial values for every affected rule are collected before evidence access."""
-    parameters = reference_control_dict["parameters"]
-    for parameter in parameters.values():
-        parameter.pop("construction_value", None)
-    evidence = draft_evidence(reference_control_dict)
-    prediction = Prediction(parameters=parameters, evidence=evidence)
-    rules = [{"id": "first"}, {"id": "second"}]
-    request = PolicyCreateRequest(policy_text="policy", trial_attempts=1)
-    with patch("src.policy.creation.run_signature", return_value=prediction):
-        with pytest.raises(PolicyError) as exc:
-            collect_declarations(rules, request, InvocationContext("123"), policy_config, None)
-    assert {(error.control_id, error.parameter) for error in exc.value.errors} == {
-        ("first", "repository"),
-        ("first", "project"),
-        ("second", "repository"),
-        ("second", "project"),
-    }
+def _tool_selection(control: dict[str, Any]) -> Prediction:
+    seen: list[dict[str, str]] = []
+    for item in draft_evidence(control):
+        pair = {"server": item["server"], "tool": item["tool"]}
+        if pair not in seen:
+            seen.append(pair)
+    return Prediction(selected_tools=seen)
 
 
-def test_declaration_sweep_rejects_changes_to_shared_parameter(
+def _bindings_prediction(control: dict[str, Any], new_parameters: dict[str, Any] | None = None) -> Prediction:
+    return Prediction(new_parameters=new_parameters or {}, evidence=draft_evidence(control))
+
+
+def test_preliminary_parameters_accepts_extra_candidates(
     policy_config: PolicyConfig, reference_control_dict: dict[str, Any]
 ) -> None:
-    """A later rule cannot change a shared declaration already accepted for another rule."""
-    first = reference_control_dict["parameters"]
-    second = {name: dict(value) for name, value in first.items()}
-    second["repository"]["value_schema"] = {"type": "number"}
-    second["repository"].pop("construction_value", None)
-    evidence = draft_evidence(reference_control_dict)
-    predictions = [Prediction(parameters=first, evidence=evidence), Prediction(parameters=second, evidence=evidence)]
+    """Preliminary pass returns atomic candidates including unused ones."""
+    params = dict(reference_control_dict["parameters"])
+    params["unused_hint"] = {"description": "Unused", "value_schema": {"type": "string"}}
     request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
+    with patch("src.policy.creation.run_signature", return_value=Prediction(parameters=params)):
+        catalog = collect_preliminary_parameters(request, InvocationContext("123"), policy_config, None)
+    assert "unused_hint" in catalog
+
+
+def test_bind_rule_evidence_rejects_changes_to_shared_parameter(
+    policy_config: PolicyConfig, reference_control_dict: dict[str, Any]
+) -> None:
+    """A later rule cannot redefine an existing catalog parameter with a different schema."""
+    first = reference_control_dict["parameters"]
+    conflict = {"repository": {"description": "repo", "value_schema": {"type": "number"}}}
+    selected = [("reference", "reference_prs"), ("reference", "reference_issues")]
+    request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
+    with patch("src.policy.creation.run_signature", return_value=Prediction(parameters=first)):
+        catalog = collect_preliminary_parameters(request, InvocationContext("123"), policy_config, None)
+    with patch(
+        "src.policy.creation.run_signature",
+        return_value=Prediction(new_parameters=conflict, evidence=draft_evidence(reference_control_dict)),
+    ):
         with pytest.raises(PolicyError) as exc:
-            collect_declarations(
-                [{"id": "first"}, {"id": "second"}], request, InvocationContext("123"), policy_config, None
+            bind_rule_evidence(
+                {"id": "second"},
+                request,
+                catalog,
+                selected,
+                {},
+                policy_config.evidence_tools,
+                InvocationContext("123"),
+                None,
             )
     assert exc.value.errors[0].code == "PARAMETER_CONFLICT"
 
 
-def test_declaration_sweep_rejects_unrepresentable_rule(policy_config: PolicyConfig) -> None:
-    """An obligation without usable evidence fails before any external service is started."""
-    request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", return_value=Prediction(parameters={}, evidence=[])):
+def test_select_rule_tools_rejects_empty_or_non_allowlisted_tool(
+    policy_config: PolicyConfig, mcp_servers: dict[str, Any]
+) -> None:
+    """Tool selection rejects empty lists and tools missing from the allowlist."""
+    with patch("src.policy.creation.run_signature", return_value=Prediction(selected_tools=[])):
         with pytest.raises(PolicyError) as exc:
-            collect_declarations([{"id": "first"}], request, InvocationContext("123"), policy_config, None)
+            select_rule_tools({"id": "first"}, policy_config.evidence_tools, InvocationContext("123"), None)
+    assert exc.value.errors[0].code == "INVALID_DECLARATION"
+
+    mcp_servers["reference"].allowed_tools = []
+    with patch(
+        "src.policy.creation.run_signature",
+        return_value=Prediction(selected_tools=[{"server": "reference", "tool": "reference_prs"}]),
+    ):
+        with pytest.raises(PolicyError) as exc:
+            select_rule_tools({"id": "first"}, {}, InvocationContext("123"), None)
     assert exc.value.errors[0].code == "INVALID_DECLARATION"
 
 
-def test_declaration_sweep_rejects_non_allowlisted_tool_before_launch(
+def test_creation_reports_missing_trial_values_without_calling_tools(
     policy_config: PolicyConfig, reference_control_dict: dict[str, Any], mcp_servers: dict[str, Any]
 ) -> None:
-    """Trusted profiles do not override a deployment's explicit server allowlist."""
-    mcp_servers["reference"].allowed_tools = []
-    prediction = Prediction(
-        parameters=reference_control_dict["parameters"], evidence=draft_evidence(reference_control_dict)
-    )
-    request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", return_value=prediction):
-        with pytest.raises(PolicyError) as exc:
-            collect_declarations([{"id": "first"}], request, InvocationContext("123"), policy_config, None, mcp_servers)
-    assert exc.value.errors[0].code == "INVALID_DECLARATION"
+    """Missing trial values for evidence parameters fail before call_tool is invoked."""
+    import asyncio
+
+    from src.policy.evidence import EvidenceCollector
+
+    control = reference_control_dict
+    params = dict(control["parameters"])
+    for parameter in params.values():
+        parameter.pop("construction_value", None)
+    predictions = [
+        Prediction(
+            rules=[
+                {
+                    "rule_id": "approved-ticket",
+                    "description": control["description"],
+                    "excerpt": control["source"]["excerpt"],
+                    "inferred_tags": [],
+                }
+            ]
+        ),
+        Prediction(parameters=params),
+        _tool_selection(control),
+        _bindings_prediction(control),
+    ]
+    request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=1)
+
+    def factory() -> EvidenceCollector:
+        return EvidenceCollector(policy_config, mcp_servers, FakeMCPServer)
+
+    with patch("src.policy.creation.run_signature", side_effect=predictions):
+        result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, factory, None))
+    assert not result.controls
+    assert {error.code for error in result.errors} == {"MISSING_CONSTRUCTION_CONTEXT"}
+    assert FakeMCPServer.total_calls() == 0
 
 
 def test_synthetic_reference_cases_validate(reference_control: ControlDefinition) -> None:
@@ -286,6 +346,8 @@ def test_creation_without_trials_validates_and_returns_complete_control(
     control = reference_control_dict
     if not valid_expression:
         control["evidence"][0]["complete_when"] = "true"
+    params = dict(control["parameters"])
+    params["unused_preliminary"] = {"description": "Never used", "value_schema": {"type": "string"}}
     predictions = [
         Prediction(
             rules=[
@@ -297,7 +359,9 @@ def test_creation_without_trials_validates_and_returns_complete_control(
                 }
             ]
         ),
-        Prediction(parameters=control["parameters"], evidence=draft_evidence(control)),
+        Prediction(parameters=params),
+        _tool_selection(control),
+        _bindings_prediction(control),
         completeness_prediction(control),
         selection_prediction(control),
         Prediction(criterion=control["criterion"], criterion_tests=control["test_cases"]["criterion_tests"]),
@@ -316,6 +380,7 @@ def test_creation_without_trials_validates_and_returns_complete_control(
     assert not result.errors and len(result.controls) == 1
     assert result.controls[0].id == "reference-approved-ticket"
     assert result.controls[0].creation_check.trial == "skipped"
+    assert "unused_preliminary" not in result.controls[0].parameters
     assert len(result.controls[0].test_cases.completeness_tests) == 4
 
 
@@ -332,18 +397,22 @@ def test_multi_rule_creation_is_atomic(
         {"rule_id": rule_id, "description": control["description"], "excerpt": excerpt, "inferred_tags": []}
         for rule_id in ("first", "second")
     ]
-    declarations = Prediction(parameters=control["parameters"], evidence=draft_evidence(control))
+    tool_sel = _tool_selection(control)
+    bindings = _bindings_prediction(control)
     completeness = completeness_prediction(control)
     selection = selection_prediction(control)
     criterion = Prediction(criterion=control["criterion"], criterion_tests=control["test_cases"]["criterion_tests"])
     invalid = Prediction(criterion={"mode": "unknown"}, criterion_tests=[])
     predictions = [
         Prediction(rules=rules),
-        declarations,
-        declarations,
+        Prediction(parameters=control["parameters"]),
+        tool_sel,
+        bindings,
         completeness,
         selection,
         criterion,
+        tool_sel,
+        bindings,
         completeness,
         selection,
         criterion if second_valid else invalid,
@@ -384,7 +453,9 @@ def test_creation_with_live_trial_uses_fake_evidence(
                 }
             ]
         ),
-        Prediction(parameters=control["parameters"], evidence=draft_evidence(control)),
+        Prediction(parameters=control["parameters"]),
+        _tool_selection(control),
+        _bindings_prediction(control),
         Prediction(done=True, query=""),
         completeness_prediction(control) if authoring_succeeds else RuntimeError("authoring failed"),
         selection_prediction(control),
@@ -410,7 +481,9 @@ def test_creation_with_live_trial_uses_fake_evidence(
         assert result.controls[0].creation_check.criterion_executed
     else:
         assert result.errors[0].code == "CREATION_FAILED" and not result.controls
-    metadata = model.call_args_list[3].kwargs["tool_metadata"]
+    binding_meta = model.call_args_list[3].kwargs["tool_metadata"]
+    assert set(binding_meta["reference"]) == {"reference_prs", "reference_issues"}
+    metadata = model.call_args_list[5].kwargs["tool_metadata"]
     assert set(metadata) == {"prs", "issues"} and "inputSchema" in metadata["prs"]
     trace = build_trace(ctx)
     evidence = [stage.output["prs"] for stage in trace.stages if stage.name == "evidence"]
@@ -450,7 +523,9 @@ def test_creation_semantic_trials_use_only_declared_subject_projection(
                 }
             ]
         ),
-        Prediction(parameters=control["parameters"], evidence=draft_evidence(control)),
+        Prediction(parameters=control["parameters"]),
+        _tool_selection(control),
+        _bindings_prediction(control),
     ]
     if attempts:
         predictions.append(Prediction(done=True, query=""))
@@ -506,7 +581,9 @@ def test_creation_stops_retrying_after_required_server_outage(
                 }
             ]
         ),
-        Prediction(parameters=control["parameters"], evidence=draft_evidence(control)),
+        Prediction(parameters=control["parameters"]),
+        _tool_selection(control),
+        _bindings_prediction(control),
     ]
     request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=3)
 
@@ -519,7 +596,7 @@ def test_creation_stops_retrying_after_required_server_outage(
     with patch("src.policy.creation.run_signature", side_effect=predictions) as model:
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, collector, None))
     assert not result.controls and result.errors[0].code == "MCP_SERVER_UNAVAILABLE"
-    assert model.call_count == 2
+    assert model.call_count == 4
 
 
 def test_creation_model_failure_returns_structured_error(policy_config: PolicyConfig) -> None:
@@ -559,19 +636,23 @@ def test_failed_trial_retries_parameter_stage_and_reuses_evidence(
             }
         ]
     )
-    declarations = Prediction(parameters=control["parameters"], evidence=draft_evidence(control))
+    tool_sel = _tool_selection(control)
+    bindings = _bindings_prediction(control)
     completeness = completeness_prediction(control)
     selection = selection_prediction(control)
     invalid = Prediction(criterion=control["criterion"], criterion_tests=bad_tests)
     valid = Prediction(criterion=control["criterion"], criterion_tests=control["test_cases"]["criterion_tests"])
     predictions = [
         decomposition,
-        declarations,
+        Prediction(parameters=control["parameters"]),
+        tool_sel,
+        bindings,
         Prediction(done=True, query=""),
         completeness,
         selection,
         invalid,
-        declarations,
+        tool_sel,
+        bindings,
         Prediction(done=True, query=""),
         completeness,
         selection,
@@ -587,7 +668,130 @@ def test_failed_trial_retries_parameter_stage_and_reuses_evidence(
         result = asyncio.run(create_controls(request, ctx, policy_config, factory, None))
     assert len(result.controls) == 1 and not result.errors
     assert FakeMCPServer.total_calls() == 2
-    assert runner.call_args_list[6].kwargs["feedback"]
-    assert set(runner.call_args_list[6].kwargs["tool_metadata"]["reference"]) == {"reference_prs", "reference_issues"}
+    assert runner.call_args_list[8].kwargs["feedback"]
+    assert set(runner.call_args_list[9].kwargs["tool_metadata"]["reference"]) == {"reference_prs", "reference_issues"}
     evidence_outputs = [stage.output for stage in ctx.stages if stage.name == "evidence" and stage.output]
     assert len(evidence_outputs) == 1
+
+
+def test_referenced_parameters_keeps_jsonata_aliases() -> None:
+    """Parameter pruning retains parameters accessed via JSONata `$alias := parameters` bindings."""
+    from src.policy.authoring_verifier import referenced_control_parameters as _referenced_control_parameters
+
+    selection = "($params := parameters; evidence.items[state = $params.target_state])"
+    referenced = _referenced_control_parameters([], selection, {})
+    assert referenced == {"target_state"}
+
+
+def test_stage_local_authoring_self_repair_uses_feedback_without_rerunning_prior_stages(
+    policy_config: PolicyConfig, reference_control_dict: dict[str, Any], mcp_servers: dict[str, Any]
+) -> None:
+    """Completeness, selection, and criterion stages self-repair in place when authoring_max_retries > 0."""
+    import asyncio
+    import copy
+
+    from src.policy.evidence import EvidenceCollector
+    from tests.policy.fake_mcp_server import FakeMCPServer
+
+    policy_config.authoring_max_retries = 2
+    control = reference_control_dict
+    decomposition = Prediction(
+        rules=[
+            {
+                "rule_id": "approved-ticket",
+                "description": control["description"],
+                "excerpt": control["source"]["excerpt"],
+                "inferred_tags": [],
+            }
+        ]
+    )
+    bad_comp = completeness_prediction(control)
+    bad_comp.evidence_checks[control["evidence"][0]["name"]]["complete_when"] = "false"
+    bad_sel = Prediction(selection="evidence.prs.items[0", selection_tests=[])
+    bad_crit_tests = copy.deepcopy(control["test_cases"]["criterion_tests"])
+    bad_crit_tests[0]["expected_state"], bad_crit_tests[1]["expected_state"] = (
+        bad_crit_tests[1]["expected_state"],
+        bad_crit_tests[0]["expected_state"],
+    )
+    bad_crit = Prediction(criterion=control["criterion"], criterion_tests=bad_crit_tests)
+
+    predictions = [
+        decomposition,
+        Prediction(parameters=control["parameters"]),
+        _tool_selection(control),
+        _bindings_prediction(control),
+        Prediction(done=True, query=""),
+        bad_comp,
+        completeness_prediction(control),
+        bad_sel,
+        selection_prediction(control),
+        bad_crit,
+        Prediction(criterion=control["criterion"], criterion_tests=control["test_cases"]["criterion_tests"]),
+    ]
+    call_log: list[dict[str, Any]] = []
+    idx = 0
+
+    def fake_run(_lm: Any, sig: Any, stage: Any = None, **kwargs: Any) -> Any:
+        nonlocal idx
+        pred = predictions[idx]
+        idx += 1
+        call_log.append({"sig": sig.__name__, "kwargs": kwargs})
+        if stage is not None:
+            stage.llm_calls.append({"call_id": f"c-{idx}", "signature": sig.__name__})
+        return pred
+
+    request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=1)
+    ctx = InvocationContext("local-repair-1")
+    with patch("src.policy.creation.run_signature", side_effect=fake_run):
+        result = asyncio.run(
+            create_controls(
+                request,
+                ctx,
+                policy_config,
+                lambda: EvidenceCollector(policy_config, mcp_servers, FakeMCPServer),
+                None,
+            )
+        )
+    assert len(result.controls) == 1 and not result.errors
+    assert FakeMCPServer.total_calls() == 2
+    assert "SYNTHETIC_TEST_FAILED" in call_log[6]["kwargs"]["feedback"]
+    assert "Invalid selection JSONata" in call_log[8]["kwargs"]["feedback"]
+    assert "SYNTHETIC_TEST_FAILED" in call_log[10]["kwargs"]["feedback"]
+    by_stage = {stage.name: stage for stage in ctx.stages}
+    for stage_name in ("completeness_authoring", "selection_authoring", "criterion_authoring"):
+        outcomes = [c["validation"]["passed"] for c in by_stage[stage_name].llm_calls]
+        assert outcomes == [False, True]
+
+
+def test_verify_completeness_attempt_handles_list_payloads() -> None:
+    """List-shaped live evidence payloads format a safe shape diagnostic instead of raising TypeError."""
+    from src.policy.authoring_verifier import verify_completeness_attempt
+    from src.policy.evidence_sample import EvidenceSample
+    from src.policy.models.evidence_draft import EvidenceDraft
+
+    drafts = [EvidenceDraft(name="commits", server="github", tool="list_commits", arguments={})]
+    checks = {"commits": {"complete_when": "$type(data) = 'object'"}}
+    tests = [
+        {
+            "description": "ok",
+            "evidence": "commits",
+            "context": {"data": {}, "arguments": {}, "response": {}},
+            "expected_complete": True,
+        },
+        {
+            "description": "fail",
+            "evidence": "commits",
+            "context": {"data": [], "arguments": {}, "response": {}},
+            "expected_complete": False,
+        },
+    ]
+    samples = {
+        "commits": EvidenceSample(
+            data=[{"sha": "abc", "commit": {"message": "PAY-1: init"}}],
+            arguments={},
+            response={"isError": False},
+            tool_metadata={},
+        )
+    }
+    decls, code, detail = verify_completeness_attempt(drafts, checks, tests, samples)
+    assert decls is None and code == "EVIDENCE_INCOMPLETE" and "$type(data)='array'" in (detail or "")

@@ -1,0 +1,313 @@
+id: change-governance-demo-pr-trace-1
+description: Every open, non-draft pull request in franjuan/vatuta-payments-demo must
+  reference a valid Jira issue key from the PAY project in its title or description.
+tags:
+- blog-demo
+- rule-1
+- pull-request
+- jira
+- traceability
+- open
+- non-draft
+- PAY
+source:
+  policy: change-governance-demo
+  rule: pr-trace-1
+  excerpt: Every open non-draft pull request in the repository must reference a valid
+    Jira issue key from the project (such as `PAY-123`) in its title or description
+parameters:
+  github_owner:
+    description: GitHub account or organization that owns the repository.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$
+    construction_value: franjuan
+  github_repo:
+    description: Name of the GitHub repository to check.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9._-]+$
+    construction_value: vatuta-payments-demo
+  jira_project:
+    description: Jira project key used to identify valid linked issues.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{0,9}$
+    construction_value: PAY
+evidence:
+- name: search_open_non_draft_pull_requests
+  server: github
+  tool: search_pull_requests
+  arguments:
+    owner:
+      parameter: github_owner
+    repo:
+      parameter: github_repo
+    query:
+      template: repo:{github_owner}/{github_repo} is:pr is:open draft:false
+    fields:
+      literal:
+      - number
+      - title
+      - body
+      - state
+      - draft
+    perPage:
+      literal: 100
+    page:
+      literal: 1
+  complete_when: $type(data.items) = "array" and $type(data.total_count) = "number"
+    and data.incomplete_results = false and $count(data.items) = data.total_count
+    and arguments.owner = "franjuan" and arguments.repo = "vatuta-payments-demo" and
+    arguments.query = "repo:franjuan/vatuta-payments-demo is:pr is:open draft:false"
+    and $count($filter(data.items, function($x) { $x.state = "open" and $x.draft =
+    false and $type($x.title) = "string" and $type($x.body) = "string" })) = $count(data.items)
+- name: search_pay_jira_issues
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project}
+    fields:
+      literal: key,summary
+    limit:
+      literal: 50
+    start_at:
+      literal: 0
+  complete_when: $type(data.issues) = "array" and arguments.jql = "project = PAY"
+    and arguments.limit = 50 and arguments.start_at = 0 and $count(data.issues) <
+    arguments.limit and $count($filter(data.issues, function($x) { $type($x.key) =
+    "string" and $substring($x.key, 0, 4) = "PAY-" })) = $count(data.issues)
+selection: "(\n  $prs := evidence.search_open_non_draft_pull_requests.items;\n  $jira_keys\
+  \ := $append([], $map(evidence.search_pay_jira_issues.issues, function($j) { $j.key\
+  \ }));\n  $candidates := $filter($prs, function($p) { $p.state = \"open\" and $p.draft\
+  \ = false });\n  $append([], $map($candidates, function($p) {\n    {\n      \"id\"\
+  : $string($p.number),\n      \"descriptive_id\": \"PR #\" & $string($p.number),\n\
+  \      \"title\": $p.title,\n      \"body\": $p.body,\n      \"state\": $p.state,\n\
+  \      \"draft\": $p.draft,\n      \"jira_keys\": $jira_keys\n    }\n  }))\n)"
+criterion:
+  mode: deterministic
+  expression: subject.jira_keys.exists(k, subject.title.matches("(?s).*(^|[^A-Za-z0-9_-])"
+    + k + "([^A-Za-z0-9_-]|$).*") || (type(subject.body) != type(null) && subject.body.matches("(?s).*(^|[^A-Za-z0-9_-])"
+    + k + "([^A-Za-z0-9_-]|$).*")))
+  violation_message: Reference a valid Jira issue key from the PAY project as a distinct
+    key in the pull request title or description.
+test_cases:
+  completeness_tests:
+  - description: GitHub search is complete when all returned pull requests match the
+      requested open, non-draft scope and the result count matches total_count.
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        incomplete_results: false
+        total_count: 3
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+        - number: 2
+          title: 'fix(PAY-3): retry transient webhook failures'
+          body: Adds a retry loop for transient 502/503 webhook delivery failures.
+          state: open
+          draft: false
+        - number: 1
+          title: 'feat(PAY-2): validate idempotency keys on charge requests'
+          body: Rejects duplicate requests (PAY-2).
+          state: open
+          draft: false
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: true
+  - description: GitHub search is incomplete when the result count does not match
+      total_count.
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        incomplete_results: false
+        total_count: 3
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+        - number: 2
+          title: 'fix(PAY-3): retry transient webhook failures'
+          body: Adds a retry loop for transient 502/503 webhook delivery failures.
+          state: open
+          draft: false
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: false
+  - description: Jira search is complete when the returned page is shorter than the
+      requested limit and all issue keys belong to PAY.
+    evidence: search_pay_jira_issues
+    context:
+      data:
+        issues:
+        - key: PAY-5
+          summary: Add Prometheus latency histogram for /charges
+        - key: PAY-4
+          summary: Enforce TLS 1.2+ on outbound gateway HTTP client
+        - key: PAY-3
+          summary: Retry transient 502/503 webhook delivery failures
+        - key: PAY-2
+          summary: Enforce idempotency keys on POST /charges
+        - key: PAY-1
+          summary: Bootstrap payments service skeleton
+        max_results: 50
+        start_at: 0
+        total: -1
+      arguments:
+        jql: project = PAY
+        limit: 50
+        start_at: 0
+      response: {}
+    expected_complete: true
+  - description: Jira search is incomplete when the returned page reaches the limit
+      and the total is the negative sentinel.
+    evidence: search_pay_jira_issues
+    context:
+      data:
+        issues:
+        - key: PAY-2
+          summary: Issue two
+        - key: PAY-1
+          summary: Issue one
+        max_results: 2
+        start_at: 0
+        total: -1
+      arguments:
+        jql: project = PAY
+        limit: 2
+        start_at: 0
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select every open, non-draft pull request, including one with a Jira
+      reference and one without; exclude draft and closed pull requests.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items:
+        - number: 21
+          title: 'fix(PAY-3): retry webhook failures'
+          body: Retries transient delivery failures.
+          state: open
+          draft: false
+        - number: 22
+          title: 'chore: adjust pool settings'
+          body: Tune connection pool defaults.
+          state: open
+          draft: false
+        - number: 23
+          title: 'Draft: add metrics'
+          body: PAY-5
+          state: open
+          draft: true
+        - number: 24
+          title: Closed change
+          body: PAY-2
+          state: closed
+          draft: false
+      search_pay_jira_issues:
+        issues:
+        - key: PAY-3
+        - key: PAY-5
+    parameters: {}
+    expected_subjects:
+    - id: '21'
+      descriptive_id: 'PR #21'
+      title: 'fix(PAY-3): retry webhook failures'
+      body: Retries transient delivery failures.
+      state: open
+      draft: false
+      jira_keys:
+      - PAY-3
+      - PAY-5
+    - id: '22'
+      descriptive_id: 'PR #22'
+      title: 'chore: adjust pool settings'
+      body: Tune connection pool defaults.
+      state: open
+      draft: false
+      jira_keys:
+      - PAY-3
+      - PAY-5
+  - description: No applicable pull requests when all returned items are drafts or
+      closed.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items:
+        - number: 31
+          title: Draft change
+          body: PAY-1
+          state: open
+          draft: true
+        - number: 32
+          title: Closed change
+          body: PAY-2
+          state: closed
+          draft: false
+      search_pay_jira_issues:
+        issues:
+        - key: PAY-1
+        - key: PAY-2
+    parameters: {}
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: A valid Jira issue key appears as a distinct key in the pull request
+      title.
+    subject:
+      id: '21'
+      descriptive_id: 'PR #21'
+      title: 'fix(PAY-3): retry webhook failures'
+      body: Retries transient delivery failures.
+      state: open
+      draft: false
+      jira_keys:
+      - PAY-3
+      - PAY-5
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: A valid Jira issue key appears as a distinct key in the pull request
+      description.
+    subject:
+      id: '22'
+      descriptive_id: 'PR #22'
+      title: 'chore: adjust pool settings'
+      body: Related to PAY-5; tune connection pool defaults.
+      state: open
+      draft: false
+      jira_keys:
+      - PAY-3
+      - PAY-5
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: The title contains a key-like string, but it is not one of the valid
+      Jira issues supplied for the PAY project.
+    subject:
+      id: '23'
+      descriptive_id: 'PR #23'
+      title: 'fix(PAY-30): retry webhook failures'
+      body: Retries transient delivery failures.
+      state: open
+      draft: false
+      jira_keys:
+      - PAY-3
+      - PAY-5
+    parameters: {}
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true

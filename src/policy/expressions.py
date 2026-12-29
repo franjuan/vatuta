@@ -19,6 +19,7 @@ JSONATA_TIMEOUT_MS = 60_000
 JSONATA_MAX_DEPTH = 200
 TRUNCATION_MARKER = "[TRUNCATED]"
 _DUNDER = re.compile(r"__")
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _re2_engine(pattern: str, flags: RegexFlags) -> Any:
@@ -308,6 +309,74 @@ def validate_template_syntax(template: str) -> None:
             raise ExpressionError(f"Format specs and conversions are not allowed in '{{{field}}}'.")
         if not field or any(ch in field for ch in "[](){}!:") or _DUNDER.search(field):
             raise ExpressionError(f"Invalid template placeholder '{{{field}}}'.")
+
+
+def extract_argument_template_params(template: str) -> tuple[str, ...]:
+    """Validate an MCP argument string template and return referenced parameter names.
+
+    Only bare `{param_name}` placeholders matching `^[A-Za-z_][A-Za-z0-9_]*$` are allowed.
+    At least one placeholder is required. Conversions, format specs, indexing, dots, and
+    dunder names are rejected. Literal braces use `{{` and `}}`.
+
+    Args:
+        template (str): Argument template string.
+
+    Returns:
+        tuple[str, ...]: Ordered, deduplicated parameter names referenced in the template.
+
+    Raises:
+        ExpressionError: If template syntax or any placeholder is invalid.
+    """
+    if not isinstance(template, str) or not template.strip():
+        raise ExpressionError("Argument template must be a non-empty string.")
+    try:
+        parsed = list(string.Formatter().parse(template))
+    except ValueError as exc:
+        raise ExpressionError(f"Invalid argument template: {exc}") from exc
+    params: list[str] = []
+    for _literal, field, spec, conversion in parsed:
+        if field is None:
+            continue
+        if spec or conversion:
+            raise ExpressionError(f"Format specs and conversions are not allowed in '{{{field}}}'.")
+        if not _IDENTIFIER.match(field) or _DUNDER.search(field):
+            raise ExpressionError(f"Invalid argument template placeholder '{{{field}}}'.")
+        if field not in params:
+            params.append(field)
+    if not params:
+        raise ExpressionError("Argument template must reference at least one parameter placeholder.")
+    return tuple(params)
+
+
+def render_argument_template(template: str, parameters: dict[str, Any]) -> str:
+    """Render a validated MCP argument template with scalar parameter values.
+
+    Args:
+        template (str): Validated argument template string.
+        parameters (dict[str, Any]): Resolved control parameter values.
+
+    Returns:
+        str: Rendered argument string.
+
+    Raises:
+        ExpressionError: If syntax is invalid, a parameter is missing, or its value is non-scalar.
+    """
+    extract_argument_template_params(template)
+    pieces: list[str] = []
+    for literal, field, _spec, _conversion in string.Formatter().parse(template):
+        pieces.append(literal)
+        if field is None:
+            continue
+        if field not in parameters:
+            raise ExpressionError(f"Missing parameter '{field}' required by argument template.")
+        value = parameters[field]
+        if isinstance(value, bool):
+            pieces.append("true" if value else "false")
+        elif isinstance(value, (str, int, float)):
+            pieces.append(str(value))
+        else:
+            raise ExpressionError(f"Parameter '{field}' must be a scalar value for argument template interpolation.")
+    return "".join(pieces)
 
 
 def render_violation_message(template: str, subject: dict[str, Any], parameters: dict[str, Any]) -> str:

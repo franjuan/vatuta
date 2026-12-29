@@ -17,6 +17,11 @@ class PolicyConfig(BaseModel):
         default=None, description="LLM backend for evaluation and guided checks (default: generator)."
     )
     trial_attempts: int = Field(default=1, ge=0, description="Default live trial attempts at creation.")
+    authoring_max_retries: int = Field(
+        default=2,
+        ge=0,
+        description="Max stage-local compiler and test self-repair retries per authoring signature.",
+    )
     discovery_max_queries: int = Field(default=5, ge=0, description="Max JSONata discovery queries per rule.")
     discovery_max_output_bytes: int = Field(default=4096, gt=0, description="Max bytes per discovery output.")
     check_max_filter_queries: int = Field(default=3, gt=0, description="Max guided-check filter queries.")

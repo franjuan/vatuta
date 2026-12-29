@@ -98,34 +98,27 @@ No corrected version was reported. The CVE is already recorded in the project's 
        - Split conditions whenever they can fail independently or represent separate violations.
        - Fail with `NO_NORMATIVE_RULES` (`stage: "decomposition"`) if zero rules are extracted.
        - Assign deterministic control slug `id`: `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed).
-    2. **Creation Step 2, Phase A (`RuleEvidenceAndParametersSignature` across all rules `r_1..r_N`)**:
-       - Use the local `policy.evidence_tools` catalog (no MCP container startup or `list_tools`).
-       - Pass incremental `SharedParameterCatalog`. Two rules share a parameter name only when `value_schema`,
-         `construction_value`, and `default` match. Shared entries are immutable across later stages and retries.
-       - Declare minimum necessary parameters (`parameters: {}` allowed).
-       - When `trial_attempts > 0`, collect and return **all** `MISSING_CONSTRUCTION_CONTEXT` errors across all rules at
-         once before starting any MCP server.
-    3. **Creation Step 2, Phase B (Per-Rule Steps 2.2–2.5 with Fail-Fast)**:
-       - **Step 2.2 (`EvidenceDiscoverySignature`, when `trial_attempts > 0`)**: Connect to MCP, validate live
-         `inputSchema`, fetch evidence once in memory (cached by `(server, tool, resolved_arguments)`), and run up to
-         `discovery_max_queries` (default `5`) JSONata queries over `{"evidence", "parameters"}`. Return syntax/runtime
-         errors or `missing` as observations within budget; exit early on `done=True`.
-       - **Step 2.3 (`EvidenceCompletenessSignature`)**: Author each draft call's `complete_when`, optional trace paths,
-         and embedded completeness tests. Run complete and incomplete cases even without MCP. Check live responses
-         before live selection and let the MCP command handle any required pagination.
-       - **Step 2.4 (`RuleSelectionSignature`)**: Build `selection` and `test_cases.selection_tests` (at least 1
-         populated case and 1 `NOT_APPLICABLE` case). Normalize single object `{...}` to `[{...}]`, require
-         non-whitespace `id`/`descriptive_id`, reject duplicate `id`s (`DUPLICATE_SUBJECT_ID`), resolve test parameters
-         (`test_case.parameters` -> `default` -> `construction_value`), and run `selection_tests` (always mandatory) +
-         live selection (`trial_attempts > 0`).
-       - **Step 2.5 (`RuleCriterionSignature`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and
-         `test_cases.criterion_tests` (at least 1 `COMPLIANT` and 1 `NON_COMPLIANT` subject). Run `criterion_tests`
-         (always mandatory, using CEL or `SemanticCriterionSignature` with `{{parameters.<name>}}` substitution) + live
-         subjects (`trial_attempts > 0`).
-       - **Step 2.6 (Full-Context Retry & Fail-Fast)**: If `trial_attempts > 1` and Steps 2.2–2.5 fail, retry from Step
-         2.1 with full accumulated stage context and errors, reusing cached in-memory MCP evidence if bindings did not
-         change. Abort creation immediately (Fail-Fast) if any rule exhausts its attempts. Offline `GEPA` compilation
-         is managed via `evals/policy/` and loaded by `PolicyProgramRegistry`.
+    2. **Creation Step 2 (`PolicyParametersSignature`, once per policy)**:
+       - Use the local `policy.evidence_tools` catalog (no MCP container startup).
+       - Propose a preliminary seed catalog of atomic parameters (never templates; restrictive RE2 `pattern` regex on
+         string identifiers). Extra unused candidates are allowed and pruned deterministically at Step 4.
+    3. **Creation Step 3 (Per-Rule Isolated Pipeline `r_1..r_N` with Fail-Fast)**:
+       - **Step 3.1 (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for rule `r_i`.
+       - **Selective Schema Lookup (`trial_attempts > 0`)**: Connect lazily to only the selected servers and
+         fetch/cache `list_tools()` metadata solely for those tools (`{}` when `trial_attempts == 0`).
+       - **Step 3.2 (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` using `literal`, `parameter`,
+         or safe `{param}` `template` bindings against the live `inputSchema`. Interpolated string parameters must
+         declare a restrictive RE2 `pattern` (or `enum` / `const`). Optional atomic `new_parameters` are staged locally
+         until `r_i` succeeds and then committed to the working catalog.
+       - **Step 3.3 (`EvidenceDiscoverySignature`, when `trial_attempts > 0`)**: Verify required trial values before
+         calling `call_tool`, fetch evidence once in memory (cached by `(server, tool, resolved_arguments)`), and run
+         up to `discovery_max_queries` (default `5`) JSONata queries over `{"evidence", "parameters"}`.
+       - **Step 3.4 (`EvidenceCompletenessSignature`)**: Author `complete_when`, trace paths, and completeness tests.
+       - **Step 3.5 (`RuleSelectionSignature`) & Step 3.6 (`RuleCriterionSignature`)**: Author selection/criterion and
+         mandatory synthetic tests; retry from 3.1 with feedback and cached metadata/evidence when `trial_attempts > 1`.
+    4. **Creation Step 4 (Deterministic Pruning)**:
+       - Remove parameters not referenced in `evidence`, `selection`, or `criterion` from each control's `parameters`
+         and `test_cases.*.parameters`.
     4. **Runtime Semantic Criterion (`SemanticCriterionSignature`)**:
        - Evaluate one subject per call. Resolve `subject_paths` and send only selected values,
          the rendered condition, and the correlation token.

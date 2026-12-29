@@ -4,6 +4,8 @@ from typing import Annotated, Union
 
 from pydantic import Field, field_validator, model_validator
 
+from src.policy.expressions import extract_argument_template_params
+from src.policy.json_schema import has_safe_interpolation_constraint
 from src.policy.models.control_source import ControlSource
 from src.policy.models.control_test_cases import ControlTestCases
 from src.policy.models.creation_check import CreationCheck
@@ -68,6 +70,18 @@ class ControlDefinition(PolicyModel):
             for argument, binding in item.arguments.items():
                 if binding.parameter is not None and binding.parameter not in self.parameters:
                     raise ValueError(f"Evidence '{item.name}' argument '{argument}' binds undeclared parameter.")
+                if binding.template is not None:
+                    for name in extract_argument_template_params(binding.template):
+                        if name not in self.parameters:
+                            raise ValueError(
+                                f"Evidence '{item.name}' argument '{argument}' template uses undeclared parameter "
+                                f"'{name}'."
+                            )
+                        if not has_safe_interpolation_constraint(self.parameters[name].value_schema):
+                            raise ValueError(
+                                f"Parameter '{name}' interpolated into evidence '{item.name}' argument '{argument}' "
+                                "requires a restrictive non-wildcard RE2 pattern, enum, or const."
+                            )
         return self
 
     def _validate_completeness_coverage(self, names: list[str]) -> None:

@@ -4,11 +4,18 @@ from typing import Any
 
 from dspy.teleprompt.gepa.gepa_utils import ScoreWithFeedback
 
-from src.policy.creation import _declarations, _final_evidence, _rule
+from src.policy.authoring_verifier import _final_evidence
+from src.policy.creation import (
+    _bindings_from_prediction,
+    _parse_parameters,
+    _rule,
+    _validate_selected_tools,
+)
 from src.policy.expressions import (
     compile_cel,
     evaluate_cel,
     evaluate_completeness,
+    render_argument_template,
     run_discovery_query,
     run_selection,
 )
@@ -82,8 +89,14 @@ def _check_draft_schema(
     for arg_name, binding in draft.arguments.items():
         if binding.has_literal:
             concrete[arg_name] = binding.literal
-        elif binding.parameter in resolved_args:
+        elif binding.parameter is not None and binding.parameter in resolved_args:
             concrete[arg_name] = resolved_args[binding.parameter]
+        elif binding.template is not None:
+            try:
+                concrete[arg_name] = render_argument_template(binding.template, resolved_args)
+            except Exception as exc:
+                missing = True
+                reasons.append(f"Template error for argument '{arg_name}': {exc}")
         else:
             missing = True
             reasons.append(f"Missing trial/default value for parameter '{binding.parameter}'.")
@@ -108,15 +121,58 @@ def _tool_overlap_score(drafts: list[EvidenceDraft], expected_tools: set[str], r
     return 0.20 * overlap
 
 
-def score_evidence_and_parameters(
+def score_policy_parameters(
     gold: Any, pred: Any, trace: Any = None, pred_name: str | None = None, pred_trace: Any = None
 ) -> ScoreWithFeedback:
-    """Score `RuleEvidenceAndParametersSignature` on declarations, bindings, and live schemas."""
+    """Score `PolicyParametersSignature` on schema validity and expected parameter overlap."""
+    raw = getattr(pred, "parameters", None)
+    try:
+        params = _parse_parameters(raw, "policy_parameters")
+    except Exception as exc:
+        return _fb(0.0, [f"Invalid preliminary parameters: {exc}"])
+    expected = set(getattr(gold, "expected_parameters", []) or [])
+    if not expected:
+        return _fb(1.0, [])
+    actual = set(params)
+    overlap = len(actual & expected) / len(actual | expected)
+    reasons: list[str] = []
+    if actual != expected:
+        reasons.append(f"Expected parameters {sorted(expected)}, got {sorted(actual)}.")
+    return _fb(0.50 + 0.50 * overlap, reasons)
+
+
+def score_rule_tool_selection(
+    gold: Any, pred: Any, trace: Any = None, pred_name: str | None = None, pred_trace: Any = None
+) -> ScoreWithFeedback:
+    """Score `RuleToolSelectionSignature` on authorization and expected tool overlap."""
     tools = getattr(gold, "tools", {})
     try:
-        params, drafts = _declarations(pred, tools)
+        pairs = _validate_selected_tools(getattr(pred, "selected_tools", None), tools, "eval")
     except Exception as exc:
-        return _fb(0.0, [f"Invalid ParameterDeclaration or EvidenceDraft: {exc}"])
+        return _fb(0.0, [f"Invalid selected tools: {exc}"])
+    expected = set(getattr(gold, "expected_tools", []) or [])
+    actual = {f"{s}.{t}" for s, t in pairs}
+    reasons: list[str] = []
+    if not expected:
+        return _fb(1.0, [])
+    overlap = len(actual & expected) / len(actual | expected)
+    if actual != expected:
+        reasons.append(f"Expected tools {sorted(expected)}, got {sorted(actual)}.")
+    return _fb(0.40 + 0.60 * overlap, reasons)
+
+
+def score_rule_evidence_bindings(
+    gold: Any, pred: Any, trace: Any = None, pred_name: str | None = None, pred_trace: Any = None
+) -> ScoreWithFeedback:
+    """Score `RuleEvidenceBindingsSignature` on binding validity, RE2 rules, and live schemas."""
+    tools = getattr(gold, "tools", {})
+    catalog_raw = getattr(gold, "catalog", {}) or {}
+    try:
+        catalog = _parse_parameters(catalog_raw, "evidence_bindings")
+        selected = _validate_selected_tools(getattr(gold, "selected_tools", None), tools, "eval")
+        params, _new_params, drafts = _bindings_from_prediction(pred, "eval", catalog, tools, set(selected))
+    except Exception as exc:
+        return _fb(0.0, [f"Invalid evidence bindings: {exc}"])
 
     reasons: list[str] = []
     schemas = getattr(gold, "live_schemas", {})
@@ -406,7 +462,7 @@ def score_parameter_extraction(
     gold: Any, pred: Any, trace: Any = None, pred_name: str | None = None, pred_trace: Any = None
 ) -> ScoreWithFeedback:
     """Score `PolicyCheckParameterExtractionSignature` on exact match without hallucinated keys."""
-    values = getattr(pred, "values", None)
+    values = pred["values"] if hasattr(pred, "keys") and "values" in pred else getattr(pred, "values", None)
     if not isinstance(values, dict):
         return _fb(0.0, ["`values` must be a dict."])
     expected = dict(getattr(gold, "expected_values", {}) or {})
@@ -420,7 +476,9 @@ def score_parameter_extraction(
 
 METRIC_REGISTRY: dict[str, Any] = {
     "PolicyDecompositionSignature": score_decomposition,
-    "RuleEvidenceAndParametersSignature": score_evidence_and_parameters,
+    "PolicyParametersSignature": score_policy_parameters,
+    "RuleToolSelectionSignature": score_rule_tool_selection,
+    "RuleEvidenceBindingsSignature": score_rule_evidence_bindings,
     "EvidenceDiscoverySignature": score_discovery,
     "EvidenceCompletenessSignature": score_completeness,
     "RuleSelectionSignature": score_selection,

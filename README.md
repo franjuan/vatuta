@@ -261,8 +261,13 @@ poetry run vatuta policy check "Check the release controls for org/repo" --forma
 ```
 
 Controls are stored under `policy.controls_directory`; pass `--controls-dir` to query another directory or
-`--output-dir` when creating controls. Traces use `policy.trace_directory`. The tracked
+`--output-dir` when creating controls. Traces use `policy.trace_directory`, authoring self-repair retries use
+`policy.authoring_max_retries`, and optional evaluation snapshots use `policy.capture_eval_dir`. The tracked
 [vatuta-policy Agent Skill](skills/vatuta-policy/SKILL.md) exposes the same query, create, and execute handlers.
+See [Policy Checker Design](docs/policy-checker/design.md), the
+[DSPy Evaluation & GEPA Optimization Guide](docs/policy-checker/dspy-optimization.md), and the
+[Policy Demo Case Study](pocs/policy_demo/dspy-optimization-case-study.md) for architecture and offline optimization
+details.
 
 ## Installation
 
@@ -629,6 +634,14 @@ The current project is a proof of concept. The following areas represent key opp
 
 - **Automated Prompt Optimization**: Policy Checker signatures support offline evaluation and `GEPA` optimization in
   `evals/policy/`; extending the same pipeline to RAG (`src/rag/`) remains future work.
+
+- **Policy DSL Static AST Introspection**: Extend `compile_jsonata` (`src/policy/expressions.py`) with static AST
+  symbol validation against `jsonata-python`'s live function bindings, root-identifier checks (`allowed_roots`), and
+  source-position compiler diagnostics instead of manual prompt warnings.
+
+- **Self-Supervised Compiler Repair Memory**: Automatically persist verified `(attempt_1 failure -> attempt_k pass)`
+  compiler repairs across runs without human labels (building on stage-local self-repair and `--mine-repairs`
+  trajectory mining in `evals/policy/`).
 
 - **Proactive Agents**: Evolve the assistant from a reactive query-responder to a proactive agent capable of
   responding to system triggers or scheduled events.

@@ -134,7 +134,8 @@ Operates over the hierarchical folder tree under `policy.controls_directory` (`-
 
 - **`EvidenceDeclaration` (inside `ControlDefinition`)**:
   - `{name: str, server: str, tool: str, arguments: dict[str, ArgumentBinding]}`.
-  - Each `ArgumentBinding` is either `{literal: <JSON>}` or `{parameter: <name>}` (whole-value binding, never both).
+  - Each `ArgumentBinding` is exactly one of `{literal: <JSON>}`, `{parameter: <name>}`, or `{template: <str>}`.
+    Interpolated string parameters must declare a restrictive, non-wildcard RE2 `pattern` (or `enum` / `const`).
   - Required `complete_when: str` is a JSONata expression over `{data, arguments, response}`.
   - Optional `trace_safe_text_paths: list[str]` lists the visible text values when non-empty.
   - Optional `trace_redact_paths: list[str]` lists values or subtrees to redact.
@@ -194,24 +195,23 @@ Operates over the hierarchical folder tree under `policy.controls_directory` (`-
 
 ### A. Creation Flow (`PolicyService.create`)
 
-1. **Step 0 (Pre-flight & Local Tool Catalog)** — Validate `policy_text` and build the local `policy.evidence_tools`
+1. **Step 0 (Pre-flight & Local Tool Catalog)**: Validate `policy_text` and build the local `policy.evidence_tools`
    catalog without connecting to MCP.
 2. **Step 1 (Decomposition)**: Split policy into atomic rules (`NO_NORMATIVE_RULES` if zero); assign slug `id`s.
-3. **Step 2, Phase A (All-Rules Step 2.1 Sweep)**: Declare evidence & minimum parameters across `r_1..r_N` with
-   `SharedParameterCatalog`. If `trial_attempts > 0`, collect and return all `MISSING_CONSTRUCTION_CONTEXT` errors at
-   once before starting MCP.
-4. **Step 2, Phase B (Per-Rule Steps 2.2–2.5, Fail-Fast)**:
-   - **Step 2.2 (`trial_attempts > 0`)**: Connect to MCP, validate live `inputSchema`, fetch evidence in memory, run up
-     to `discovery_max_queries` (5) JSONata queries (truncated to `discovery_max_output_bytes`, 4096 bytes, early exit
-     on `done=True`).
-   - **Step 2.3** — Build `selection` and `selection_tests` alongside each evidence declaration's `complete_when`,
-     optional trace paths, and `completeness_tests`. Run both test groups. Check completeness before live selection
-     when `trial_attempts > 0`. Normalize `{...}` to `[{...}]` and reject `DUPLICATE_SUBJECT_ID`.
-   - **Step 2.4**: Build `criterion` + `criterion_tests`; run `criterion_tests` (mandatory) + live criterion
-     (`trial_attempts > 0`).
-   - **Step 2.5**: Synthetic and live failures share the same attempt budget. When `trial_attempts > 1`, retry
-     from Step 2.1 with full context and cached MCP evidence for unchanged bindings.
-     Abort creation with `controls: []` when any rule exhausts its attempts.
+3. **Step 2 (Preliminary Policy Parameters)**: Run `PolicyParametersSignature` once to propose a seed catalog of
+   atomic parameters (extra candidates allowed).
+4. **Step 3 (Per-Rule Construction `r_1..r_N`, Fail-Fast)**:
+   - **3.1 (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for rule `r_i`.
+   - **Selective Schema Lookup (`trial_attempts > 0`)**: Fetch/reuse live MCP `list_tools()` metadata solely for the
+     tools selected in 3.1 (`{}` when `trial_attempts == 0`).
+   - **3.2 (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` (`literal`, `parameter`, or `template`)
+     and optional atomic `new_parameters`. Stage additions locally; commit to the working catalog only when `r_i`
+     succeeds. Collect missing trial values before calling `call_tool`.
+   - **3.3 (Evidence Retrieval & Authoring)**: Fetch cached MCP samples (when `trial_attempts > 0`), run bounded
+     JSONata discovery (max 5 queries, 4096 bytes), author completeness/selection/criterion + mandatory synthetic
+     tests, and run live trials. When `trial_attempts > 1`, retry failed rules from 3.1 with cached metadata/evidence.
+5. **Step 4 (Deterministic Pruning)**: Remove parameters not referenced in `evidence`, `selection`, or `criterion`
+   from each `ControlDefinition.parameters` and `test_cases.*.parameters`.
 
 ### B. Guided Check Flow (`vatuta policy check "<prompt>"`)
 

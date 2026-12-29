@@ -117,6 +117,7 @@ policy:
   # creation_backend: gemini               # llm_backends key for `create` (default: rag.generator_backend)
   # evaluation_backend: gemini             # llm_backends key for `check` and `mode: llm` criteria
   trial_attempts: 1                        # default live trial attempts at creation (0 = synthetic tests only)
+  authoring_max_retries: 2                 # stage-local compiler/test self-repair retries per authoring signature
   discovery_max_queries: 5                 # bounded JSONata exploration queries per rule
   discovery_max_output_bytes: 4096         # per-query output budget ([TRUNCATED] marker inside the budget)
   check_max_filter_queries: 3              # guided `check` search queries before confirmation is required

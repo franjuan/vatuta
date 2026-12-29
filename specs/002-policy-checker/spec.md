@@ -104,12 +104,13 @@ parameter names, bounded JSONata exploration, embedded `test_cases`, live trials
     `trial_attempts` to `PolicyService.create`.
 14. **Given** context that contradicts the policy or requests an unauthorized tool, **When** controls are created,
     **Then** the context cannot weaken policy rules or expand tool permissions.
-15. **Given** any `trial_attempts` value, **When** Step 0 and Phase A run, **Then** creation uses only local
-    `policy.evidence_tools` to identify candidates without starting containers or connecting to MCP. Live MCP discovery
-    is limited to the selected servers in Phase B when `trial_attempts > 0`.
-16. **Given** a parameter already in `SharedParameterCatalog` from an earlier rule, **When** a later rule or retry needs
-    a different schema, default, or construction value, **Then** the shared entry stays unchanged and the current rule
-    either aligns with it or uses a new parameter name.
+15. **Given** any `trial_attempts` value, **When** Step 0, Step 1, and preliminary parameter detection run,
+    **Then** creation uses only local `policy.evidence_tools` without starting containers or connecting to MCP.
+    Live MCP schema lookup (`list_tools()`) and evidence calls happen per rule only when `trial_attempts > 0`,
+    scoped to the tools selected for that rule.
+16. **Given** a parameter already in the working catalog from Step 1 or an earlier rule, **When** a later rule or
+    retry needs a different schema, default, or construction value, **Then** the catalog entry stays unchanged and
+    the current rule either aligns with it or declares a new parameter name.
 17. **Given** a target folder (including nested subfolders) where `<id>.yaml` already exists, **When** the client saves
     generated controls, **Then** it checks all target paths before writing, rejects the collision with
     `CONTROL_FILE_EXISTS` (exit `1`), and overwrites nothing.
@@ -322,8 +323,9 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 - **Creation boundaries**:
   - `trial_attempts=0`: Skips all MCP calls and live trials, but all synthetic tests are
     still mandatory.
-  - `trial_attempts > 0`: Phase A reports required parameters that lack both `construction_value` and `default`
-    (`MISSING_CONSTRUCTION_CONTEXT`) before starting any MCP server.
+  - `trial_attempts > 0`: Before calling any MCP tool (`call_tool`) for evidence retrieval, creation reports
+    required parameters referenced by `evidence` that lack both `construction_value` and `default`
+    (`MISSING_CONSTRUCTION_CONTEXT`).
   - Empty live selection (`NOT_APPLICABLE`) or live `NON_COMPLIANT` subjects pass the live trial if no technical error
     occurs (for live `NON_COMPLIANT` subjects, `criterion.violation_message` must also render without error).
   - If `criterion.violation_message` has invalid placeholder syntax, references a field missing from a `NON_COMPLIANT`
@@ -418,19 +420,31 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
   2. Provides concrete remediation hints or instructions on how an agent or operator analyzing the policy check output
      can resolve the violation for that `subject` (grounded in the rule's obligation and completed from the `subject`
      and `parameters` data context).
-- **FR-038 (Two-Phase Creation & Shared Parameters)**:
-  - Derive minimum necessary parameters (`parameters: {}` allowed).
-  - Pass incremental `SharedParameterCatalog` across rules `r_1..r_N`.
-  - Two rules share a parameter name ONLY if `value_schema`, `construction_value`, and `default` match. Existing shared
-    parameters are immutable during later rules and retries.
-  - **Step 0 & Phase A (Step 2.1 across all rules)** use the local `policy.evidence_tools` catalog without connecting to
-    MCP. If `trial_attempts > 0` and any required parameter lacks both `construction_value` and `default`, return all
-    `MISSING_CONSTRUCTION_CONTEXT` errors across all rules at once before starting MCP.
-  - **Phase B (Steps 2.2–2.5 per rule)** connects only to the selected MCP servers when `trial_attempts > 0`. Validate
-    the arguments against live `inputSchema`, then use successful JSON responses as discovery samples. Selection
-    authoring defines `complete_when` and any optional trace paths for each evidence item. Validate completeness
-    rules with embedded `completeness_tests` and with live responses when trials are enabled. Run trial selection
-    and criterion evaluation after the completeness checks. Fail fast if any rule exhausts its attempts.
+- **FR-038 (3-Step Creation Flow, Safe MCP Templates, & Parameter Pruning)**:
+  - **Control Parameters & Regex Validation**: Control parameters MUST be atomic data values (never f-strings or
+    templates). Any string parameter interpolated into an MCP argument `template` MUST declare a restrictive,
+    non-wildcard RE2-valid `pattern` regex (or `enum` / `const`) in `value_schema` (no `null` union).
+  - **Evidence Argument Bindings**: Each argument in `evidence[].arguments` is exactly one of `literal` (constant
+    JSON value), `parameter` (whole-value binding), or `template` (safe declarative format string with `{param}`
+    placeholders parsed via `string.Formatter`, requiring at least one placeholder and scalar values only).
+  - **Step 0 (Local Tool Catalog)**: Build the catalog from local `policy.evidence_tools` without connecting to MCP.
+  - **Step 1 (Decomposition)**: Split `policy_text` into atomic normative rules (`PolicyDecompositionSignature`).
+  - **Step 2 (Preliminary Policy Parameters)**: Run `PolicyParametersSignature` once over `policy_text`,
+    `construction_context`, and `tools` to propose a seed catalog of atomic parameters (extra candidates allowed).
+  - **Step 3 (Per-Rule Isolated Pipeline `r_1..r_N`, Fail-Fast)**:
+    - **3.1 Tool Selection (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for rule `r_i`.
+    - **Selective Schema Lookup**: When `trial_attempts > 0`, fetch/reuse live MCP `list_tools()` metadata solely
+      for the tools selected in 3.1 (`{}` when `trial_attempts == 0`).
+    - **3.2 Evidence Bindings (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` (`literal`,
+      `parameter`, or `template`) against the live `inputSchema`. New atomic parameters (`new_parameters`) may be
+      declared when needed; stage additions locally until the rule succeeds, then commit to the working catalog.
+      Two rules share a parameter name ONLY if `value_schema`, `construction_value`, and `default` match.
+    - **3.3 Evidence Retrieval & Authoring**: When `trial_attempts > 0`, verify required trial values exist before
+      calling `call_tool`, fetch cached MCP samples, and run discovery, completeness, selection, and criterion
+      authoring with mandatory synthetic tests and live trial checks.
+  - **Step 4 (Deterministic Pruning)**: Remove from each `ControlDefinition.parameters` (and embedded
+    `test_cases.*.parameters`) any parameter not referenced in that control's `evidence`, `selection`, or
+    `criterion`. Unused preliminary parameters from Step 2 disappear automatically.
 - **FR-041 (Control IDs & Safe YAML Saving)**:
   - The feature does not acquire shared locks when reading or writing rule YAML files.
   - Deterministic kebab-case slug: `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed, deduplicated).
@@ -799,12 +813,11 @@ rule IDs, and glob patterns over a nested controls directory, and verify JSON ou
 - **Stateless `PolicyService`**: Accepts inline `ControlDefinition`s on `execute` and returns `ControlDefinition`s on
   `create`. No file paths or globs inside `PolicyService`.
 - **Creation pipeline**:
-  - Step 0 & Phase A (Step 2.1 across all rules) use the local `policy.evidence_tools` catalog and an incremental
-    `SharedParameterCatalog` with immutable entries. Collect all `MISSING_CONSTRUCTION_CONTEXT` errors before
-    starting MCP.
-  - Phase B (Steps 2.2–2.5 per rule, Fail-Fast): Bounded JSONata discovery (max 5 queries, 4096 bytes, `done=True`),
-    selection authoring with query-specific completeness and optional trace paths, mandatory synthetic tests
-    saved in `test_cases`, and full-context retries using cached MCP responses.
+  - Step 0 uses local `policy.evidence_tools`. Step 2 runs `PolicyParametersSignature` once for a preliminary seed
+    catalog of atomic parameters (extra candidates allowed). Step 3 runs per rule: `RuleToolSelectionSignature` ->
+    selective live `list_tools()` metadata (when `trial_attempts > 0`) -> `RuleEvidenceBindingsSignature` (supporting
+    `literal`, `parameter`, and safe `{param}` `template` bindings with RE2-validated regex `pattern`s) -> cached
+    discovery, completeness, selection, and criterion authoring. Step 4 deterministically prunes unused parameters.
   - Client saving: Check all target `<id>.yaml` paths first; reject collisions `CONTROL_FILE_EXISTS` (Exit `1`).
 - **Execution & Check pipeline**:
   - `ClientControlQuery`: Apply path selectors before reading YAML. Fail on malformed candidates

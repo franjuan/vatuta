@@ -34,6 +34,44 @@ def test_argument_binding_accepts_explicit_null_literal() -> None:
     assert ArgumentBinding(literal=None).model_dump() == {"literal": None}
 
 
+def test_argument_binding_template_validation_and_exclusivity() -> None:
+    """Template bindings allow safe placeholders and enforce mutual exclusivity."""
+    binding = ArgumentBinding(template="repo:{owner}/{repo} is:open")
+    assert binding.model_dump() == {"template": "repo:{owner}/{repo} is:open"}
+    with pytest.raises(ValidationError):
+        ArgumentBinding(literal="x", template="repo:{owner}")
+    with pytest.raises(ValidationError):
+        ArgumentBinding(parameter="owner", template="repo:{owner}")
+    for bad in ("no placeholders", "{a.b}", "{a[0]}", "{a!r}", "{a:>5}", "{__init__}"):
+        with pytest.raises(ValidationError):
+            ArgumentBinding(template=bad)
+
+
+def test_parameter_declaration_rejects_invalid_re2_pattern() -> None:
+    """Invalid RE2 regex patterns in value_schema are rejected at declaration time."""
+    with pytest.raises(ValidationError):
+        ParameterDeclaration.model_validate(
+            {"description": "bad regex", "value_schema": {"type": "string", "pattern": "(?<=foo)bar"}}
+        )
+
+
+def test_control_rejects_unconstrained_template_parameter(reference_control_dict: dict[str, Any]) -> None:
+    """String parameters interpolated in argument templates require a restrictive pattern."""
+    data = reference_control_dict
+    data["parameters"]["repository"]["value_schema"] = {"type": "string"}
+    data["evidence"][0]["arguments"]["repository"] = {"template": "repo:{repository}"}
+    with pytest.raises(ValidationError):
+        ControlDefinition.model_validate(data)
+    data["parameters"]["repository"]["value_schema"] = {"type": "string", "pattern": ".*"}
+    with pytest.raises(ValidationError):
+        ControlDefinition.model_validate(data)
+    data["parameters"]["repository"]["value_schema"] = {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+    }
+    assert ControlDefinition.model_validate(data).evidence[0].arguments["repository"].template == "repo:{repository}"
+
+
 @pytest.mark.parametrize("field", ["value_schema", "default", "construction_value"])
 def test_parameter_declaration_rejects_non_json_values(field: str) -> None:
     """Inline parameter declarations cannot contain non-JSON values."""

@@ -94,9 +94,9 @@
 
 ## Evidence, Selection, and Evaluation
 
-- **Creation Tool Catalog** — Step 0 uses exact local `policy.evidence_tools` names authorized by the server.
-  Phase A checks required construction inputs for every rule. With live trials enabled, Phase B connects
-  to MCP, discovers tools, and validates their `inputSchema` before evidence calls.
+- **Creation Tool Catalog**: Step 0 uses exact local `policy.evidence_tools` names authorized by the server. Step 2
+  proposes preliminary atomic parameters. With live trials enabled, Step 3 selectively connects to chosen MCP servers
+  to fetch `list_tools()` metadata before binding arguments (`literal`, `parameter`, or safe `{param}` `template`).
 - **Evidence Declaration**: An MCP call with argument bindings, a completeness rule, and optional trace paths.
   Calls do not depend on evidence or control results. Connection settings and credentials stay outside controls. Within
   a single `PolicyService.execute` invocation, started `MCPServer` containers remain alive across controls and valid
@@ -142,11 +142,11 @@
   with no file-system control repository. Invoked directly by the Vatuta client in this increment (`policy serve` is
   deferred).
 - **Creation / Authoring (`PolicyService.create`)**: Loads the local tool catalog, decomposes `policy_text` into atomic
-  normative rules, and completes the all-rules Phase A parameter/evidence sweep with `SharedParameterCatalog`. Only then
-  does Phase B construct each `ControlDefinition` sequentially (enabled live discovery -> `selection` +
-  `selection_tests`
-  -> `criterion` + `criterion_tests`). Returns structured `ControlDefinition` objects; the client may save new YAML
-  files.
+  normative rules, proposes a preliminary atomic parameter catalog (`PolicyParametersSignature`), runs per-rule tool
+  selection (`RuleToolSelectionSignature`), selective live schema lookup, evidence binding
+  (`RuleEvidenceBindingsSignature` with `literal`, `parameter`, or safe `template`), discovery, completeness, selection,
+  and criterion authoring, and finally prunes unused parameters deterministically. Returns structured
+  `ControlDefinition` objects; the client may save new YAML files.
 - **Creation-Time Trial**: A test execution in the control's declared mode against live evidence when
   `trial_attempts > 0`, alongside mandatory completeness, selection, and criterion tests (which always
   run, even when `trial_attempts == 0`). Explicit request `trial_attempts` overrides deployment setting

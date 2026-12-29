@@ -2,31 +2,43 @@
 
 All notable changes to the Vatuta project are documented in this file.
 
-## [Unreleased]
+## [0.7.0] - Unreleased
+
+### Added
+
+- **Policy Checker**: Create, query, execute, and check file-based controls via the `vatuta policy` CLI and the
+  `vatuta-policy` Agent Skill (`skills/vatuta-policy/`). Built on a stateless `PolicyService` contract with Pydantic v2
+  models, atomic YAML persistence without overwrites, `ClientControlQuery` filtering and parameter merging, and a
+  guided 2-step `vatuta policy check` flow.
+- **Dual Evaluation Modes**: Support deterministic CEL criteria and correlated semantic LLM criteria
+  (`SemanticCriterionSignature`) with JSON Pointer projection and HTML script stripping.
+- **Diagnostics & Observability**: Persist redacted construction and execution traces (`vatuta://traces/policy/...`)
+  recording stage outcomes and `llm_calls` metadata (`call_id`, `prompt_version`, `demo_count`, `validation`), emit
+  per-signature Prometheus policy metrics, report structured per-control errors and exit codes, and isolate MCP
+  container stderr via `safe_stderr_sink`.
+- **Evidence Safeguards**: Enforce read-only MCP launch safeguards, exact `policy.evidence_tools` allowlisting, live
+  JSON Schema argument validation, per-call response caching, strict boolean `complete_when` checks, bounded JSONata
+  selection with unique subject identity validation, and RE2 parameter pattern constraints.
+- **DSPy Pipeline & Offline Optimization**: Split authoring into 11 atomic signatures with embedded JSONata reference
+  and `PolicyChatAdapter`, added stage-local self-repair (`policy.authoring_max_retries`), `PolicyProgramRegistry`
+  (`policy.compiled_prompts_dir`), evaluation snapshots (`policy.capture_eval_dir`), `--mine-repairs` trajectory
+  mining, `GEPA` optimization in `evals/policy/`, and the `pocs/policy_demo/` case study.
+- **Documentation**: Added `docs/policy-checker/` (`design.md`, `glossary.md`, `dspy-optimization.md`, `interview.md`,
+  and `adr-001` through `adr-020`), and updated `docs/models.md`, `docs/observability.md`, and `README.md`.
+
+### Changed
+
+- **Selective Provider Initialization**: Policy commands validate and initialize only the LLM backends needed for the
+  requested operation (`creation_backend` / `evaluation_backend`); `policy query` requires no LLM credentials.
+- **Policy Configuration**: Added the `policy:` configuration block to `config/vatuta.yaml.example` and
+  `src/models/config.py` covering storage directories, evidence tools, trial/repair budgets, and prompt artifacts.
+- **Dependencies**: Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3`, and LangGraph to `1.3.6`.
 
 ### Security
 
 - Updated `transformers` from `5.22.2` to `5.27.1` to address CVE-2026-145808.
 - Raised the `fastembed` constraint to `^0.10` and updated `langchain-huggingface` to `1.3.0` and `litellm` to
   `1.115.1` to allow the upgrade to `huggingface-hub` `2.8.0` and Transformers `5.27.1`.
-
-### Changed
-
-- Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3` and LangGraph to `1.3.6`.
-
----
-
-## [0.7.0] - 2026-11-22
-
-### Added
-
-- **Policy Checker**: Create, query, and execute file-based controls through the CLI and the Vatuta policy skill.
-- **Diagnostics**: Persist redacted construction and execution traces, record policy metrics, and report control status.
-- **Evidence Safeguards**: Validate read-only MCP profiles, evidence completeness, and bounded rule expressions.
-
-### Changed
-
-- Policy commands initialize only the providers needed for the requested operation.
 
 ---
 

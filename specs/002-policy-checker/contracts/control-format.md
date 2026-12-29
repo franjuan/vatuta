@@ -30,19 +30,27 @@
 
 - **Parameter Schemas & Sharing**:
   - `value_schema` uses self-contained JSON Schema 2020-12 (no network `$ref`, no string-to-number/bool coercion).
+  - Every `pattern` inside `value_schema` MUST be a valid RE2 regex (`google-re2`).
+  - Control parameters are always atomic data values (never f-strings or templates).
   - A parameter with no `default` requires an explicit value unless `required: false` is set.
   - `default: null` is valid only if `value_schema` permits `null`.
   - `construction_value` is for creation trials only (optional when `trial_attempts == 0`) and never acts as an
     execution default.
-  - Across rules created from the same policy, `SharedParameterCatalog` shares a parameter name only when
+  - Across rules created from the same policy, the working catalog shares a parameter name only when
     `value_schema`, `construction_value`, and `default` match; shared entries are immutable in later rules and retries.
 - **Evidence Argument Bindings**:
-  - Each argument in `evidence[].arguments` is either `{literal: <JSON>}` or `{parameter: <declared_name>}` (whole-value
-    binding, no string template inside evidence arguments).
+  - Each argument in `evidence[].arguments` is exactly one of `{literal: <JSON>}`, `{parameter: <declared_name>}`,
+    or `{template: "<format_string>"}`.
+  - `template` uses safe `string.Formatter` syntax with bare `{param_name}` placeholders only (no dots, indexing,
+    dunders, format specs, or conversions; escape literal braces as `{{` / `}}`). It requires at least one placeholder
+    and substitutes scalar values only (`str`, `int`, `float`, `bool`).
+  - Every string parameter referenced inside a `template` MUST declare a restrictive, non-wildcard RE2 `pattern`
+    (or `enum` / `const`) in `value_schema` and must not allow `null`.
   - Omit arguments bound to absent optional parameters. Keep explicit JSON null values. Validate the resolved
     argument object against the live MCP `inputSchema` before each call.
-  - Step 0 and Phase A use the exact local `policy.evidence_tools` catalog and server launch requirements.
-    Live tool schema validation runs in Phase B when `trial_attempts > 0` and in execution at Stage E1.
+  - Step 0, decomposition, and preliminary parameter detection use the local `policy.evidence_tools` catalog.
+    Selective `list_tools()` metadata lookup runs before binding when `trial_attempts > 0`, and full argument
+    validation runs before each live trial or execution call.
 - **Completeness and Trace Paths**
   - Each call declares a JSONata `complete_when` over `{data, arguments, response}`. Only strict boolean
     `true` permits selection. The MCP command handles pagination when requested scope requires it.

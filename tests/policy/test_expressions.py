@@ -12,6 +12,8 @@ from src.policy.expressions import (
     compile_jsonata,
     evaluate_cel,
     evaluate_completeness,
+    extract_argument_template_params,
+    render_argument_template,
     render_violation_message,
     run_discovery_query,
     run_selection,
@@ -93,6 +95,19 @@ def test_completeness_strict() -> None:
     assert evaluate_completeness("data.complete = true", {"complete": False}, {}, {}) is False
     assert evaluate_completeness("data.x", {"x": 1}, {}, {}) is None
     assert evaluate_completeness("nothing", {}, {}, {}) is None
+
+
+def test_argument_template_rendering() -> None:
+    """Argument templates extract unique identifiers and render scalar values safely."""
+    tpl = "repo:{owner}/{repo} open:{flag} limit:{limit} {{lit}}"
+    assert extract_argument_template_params(tpl) == ("owner", "repo", "flag", "limit")
+    assert render_argument_template(tpl, {"owner": "acme", "repo": "api", "flag": True, "limit": 50}) == (
+        "repo:acme/api open:true limit:50 {lit}"
+    )
+    with pytest.raises(ExpressionError):
+        render_argument_template("repo:{owner}", {"owner": ["acme"]})
+    with pytest.raises(ExpressionError):
+        render_argument_template("repo:{owner}", {})
 
 
 def test_render_message() -> None:

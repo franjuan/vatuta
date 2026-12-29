@@ -53,7 +53,16 @@ def test_create_query_execute_and_read_trace(reference_control: ControlDefinitio
                 }
             ]
         ),
-        Prediction(parameters=data["parameters"], evidence=draft_evidence(data)),
+        Prediction(parameters=data["parameters"]),
+        Prediction(
+            selected_tools=list(
+                {
+                    (item["server"], item["tool"]): {"server": item["server"], "tool": item["tool"]}
+                    for item in draft_evidence(data)
+                }.values()
+            )
+        ),
+        Prediction(new_parameters={}, evidence=draft_evidence(data)),
         completeness_prediction(data),
         selection_prediction(data),
         Prediction(criterion=data["criterion"], criterion_tests=data["test_cases"]["criterion_tests"]),

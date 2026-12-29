@@ -18,5 +18,6 @@ mcp_servers:
 policy:
   controls_directory: data/controls
   trace_directory: logs/policy
+  authoring_max_retries: 0
   evidence_tools:
     reference: [reference_prs, reference_issues]

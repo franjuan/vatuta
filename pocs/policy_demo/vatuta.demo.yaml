@@ -3,7 +3,7 @@
 rag:
   llm_backends:
     demo:
-      model: "gemini/gemini-3.8-flash"
+      model: "openai/gpt-6-luna"
       max_tokens: 32768
   router_backend: "demo"
   generator_backend: "demo"
@@ -53,7 +53,10 @@ policy:
   evaluation_backend: "demo"
   controls_directory: "pocs/policy_demo/controls"
   trace_directory: "logs/policy_demo"
+  capture_eval_dir: "logs/policy_eval_snapshots"
+  compiled_prompts_dir: "pocs/policy_demo/compiled"
   trial_attempts: 1
+  authoring_max_retries: 2
   redact_prompt_samples: false
   evidence_tools:
     github: [search_pull_requests, list_commits]

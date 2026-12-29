@@ -9,15 +9,26 @@ from pydantic import ValidationError
 
 from src.mcp.config import MCPContainerConfig
 from src.metrics.policy_metrics import record_creation_attempt, record_llm_validation_error
+from src.policy.authoring_verifier import (
+    verify_completeness_attempt,
+    verify_criterion_attempt,
+    verify_selection_attempt,
+)
 from src.policy.config import PolicyConfig
-from src.policy.evidence import EvidenceCollector, require_complete
+from src.policy.evidence import EvidenceCollector
 from src.policy.evidence_error import EvidenceError
 from src.policy.evidence_sample import EvidenceSample
 from src.policy.execution import _evaluate_subject
 from src.policy.expression_error import ExpressionError
-from src.policy.expressions import compile_cel, evaluate_completeness, run_discovery_query, run_selection
+from src.policy.expressions import (
+    compile_cel,
+    evaluate_completeness,
+    extract_argument_template_params,
+    run_discovery_query,
+    run_selection,
+)
 from src.policy.invocation_context import InvocationContext
-from src.policy.json_schema import canonical_json, validation_error
+from src.policy.json_schema import canonical_json, has_safe_interpolation_constraint, validation_error
 from src.policy.launch_safeguards import check_launch_safeguards
 from src.policy.llm_runner import run_signature
 from src.policy.models.control_definition import ControlDefinition
@@ -34,9 +45,11 @@ from src.policy.server_unavailable_error import ServerUnavailableError
 from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
 from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
 from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from src.policy.signatures.policy_parameters import PolicyParametersSignature
 from src.policy.signatures.rule_criterion import RuleCriterionSignature
-from src.policy.signatures.rule_evidence_and_parameters import RuleEvidenceAndParametersSignature
+from src.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
 from src.policy.signatures.rule_selection import RuleSelectionSignature
+from src.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
 from src.policy.subjects import validate_subjects
 from src.policy.trace import redact_secrets, sanitize_evidence
 
@@ -99,35 +112,6 @@ def decompose_policy(request: PolicyCreateRequest, ctx: InvocationContext, lm: A
     return rules
 
 
-def _declarations(
-    prediction: Any, tools: dict[str, list[str]]
-) -> tuple[dict[str, ParameterDeclaration], list[EvidenceDraft]]:
-    try:
-        parameters = {name: ParameterDeclaration.model_validate(value) for name, value in prediction.parameters.items()}
-        evidence = [EvidenceDraft.model_validate(value) for value in prediction.evidence]
-        if not evidence or len({item.name for item in evidence}) != len(evidence):
-            raise ValueError("Evidence names must be unique and nonempty.")
-        for item in evidence:
-            if item.tool not in tools.get(item.server, []):
-                raise ValueError("Evidence tool is not authorized.")
-            if any(
-                binding.parameter not in parameters
-                for binding in item.arguments.values()
-                if binding.parameter is not None
-            ):
-                raise ValueError("Evidence references an undeclared parameter.")
-        return parameters, evidence
-    except (ValidationError, ValueError, AttributeError, TypeError, EvidenceError) as exc:
-        raise PolicyError(
-            [
-                ErrorDetail(
-                    code="INVALID_DECLARATION", stage="parameters", message="Invalid parameter or evidence declaration."
-                )
-            ],
-            1,
-        ) from exc
-
-
 def _tool_catalog(config: PolicyConfig, servers: dict[str, MCPContainerConfig] | None) -> dict[str, list[str]]:
     if servers is None:
         return config.evidence_tools
@@ -150,69 +134,258 @@ def _catalog_entry(declaration: ParameterDeclaration) -> str:
     return canonical_json({key: data[key] for key in ("value_schema", "default", "construction_value") if key in data})
 
 
-def _missing_trials(rule_id: str, parameters: dict[str, ParameterDeclaration]) -> list[ErrorDetail]:
-    return [
-        ErrorDetail(
-            code="MISSING_CONSTRUCTION_CONTEXT",
-            stage="parameters",
-            control_id=rule_id,
-            parameter=name,
-            message=f"A trial value for parameter '{name}' is required.",
+def _validate_evidence_bindings(
+    evidence: list[EvidenceDraft],
+    parameters: dict[str, ParameterDeclaration],
+    tools: dict[str, list[str]],
+    allowed_pairs: set[tuple[str, str]] | None = None,
+) -> None:
+    if not evidence or len({item.name for item in evidence}) != len(evidence):
+        raise ValueError("Evidence names must be unique and nonempty.")
+    for item in evidence:
+        if item.tool not in tools.get(item.server, []):
+            raise ValueError("Evidence tool is not authorized.")
+        if allowed_pairs is not None and (item.server, item.tool) not in allowed_pairs:
+            raise ValueError("Evidence tool was not selected for this rule.")
+        for binding in item.arguments.values():
+            if binding.parameter is not None and binding.parameter not in parameters:
+                raise ValueError("Evidence references an undeclared parameter.")
+            if binding.template is not None:
+                for name in extract_argument_template_params(binding.template):
+                    if name not in parameters:
+                        raise ValueError(f"Evidence template references undeclared parameter '{name}'.")
+                    if not has_safe_interpolation_constraint(parameters[name].value_schema):
+                        raise ValueError(
+                            f"Parameter '{name}' interpolated into template lacks a restrictive RE2 pattern."
+                        )
+
+
+def _referenced_evidence_params(evidence: list[EvidenceDraft]) -> set[str]:
+    names: set[str] = set()
+    for item in evidence:
+        for binding in item.arguments.values():
+            if binding.parameter is not None:
+                names.add(binding.parameter)
+            elif binding.template is not None:
+                names.update(extract_argument_template_params(binding.template))
+    return names
+
+
+def _parse_parameters(raw: Any, stage: str) -> dict[str, ParameterDeclaration]:
+    if not isinstance(raw, dict):
+        raise PolicyError(
+            [ErrorDetail(code="INVALID_DECLARATION", stage=stage, message="Parameters must be a mapping.")], 1
         )
-        for name, declaration in parameters.items()
-        if declaration.required and not declaration.has_default and not declaration.has_construction_value
-    ]
+    try:
+        return {name: ParameterDeclaration.model_validate(value) for name, value in raw.items()}
+    except (ValidationError, ValueError, TypeError, EvidenceError) as exc:
+        raise PolicyError(
+            [ErrorDetail(code="INVALID_DECLARATION", stage=stage, message="Invalid parameter declaration.")], 1
+        ) from exc
 
 
-def collect_declarations(
-    rules: list[dict[str, Any]],
+def _merge_catalog_additions(
+    rule_id: str,
+    catalog: dict[str, ParameterDeclaration],
+    additions: dict[str, ParameterDeclaration],
+    stage: str,
+) -> dict[str, ParameterDeclaration]:
+    merged = dict(catalog)
+    for name, declaration in additions.items():
+        if name in merged and _catalog_entry(merged[name]) != _catalog_entry(declaration):
+            raise PolicyError(
+                [
+                    ErrorDetail(
+                        code="PARAMETER_CONFLICT",
+                        stage=stage,
+                        control_id=rule_id,
+                        parameter=name,
+                        message=f"Conflicting declaration for '{name}'.",
+                    )
+                ],
+                1,
+            )
+        merged.setdefault(name, declaration)
+    return merged
+
+
+def _validate_selected_tools(raw: Any, tools: dict[str, list[str]], rule_id: str) -> list[tuple[str, str]]:
+    if not isinstance(raw, list) or not raw:
+        raise PolicyError(
+            [
+                ErrorDetail(
+                    code="INVALID_DECLARATION",
+                    stage="tool_selection",
+                    control_id=rule_id,
+                    message="At least one authorized tool must be selected.",
+                )
+            ],
+            1,
+        )
+    pairs: list[tuple[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise PolicyError(
+                [
+                    ErrorDetail(
+                        code="INVALID_DECLARATION",
+                        stage="tool_selection",
+                        control_id=rule_id,
+                        message="Each selected tool must be a {server, tool} object.",
+                    )
+                ],
+                1,
+            )
+        server, tool = item.get("server"), item.get("tool")
+        if not isinstance(server, str) or not isinstance(tool, str) or tool not in tools.get(server, []):
+            raise PolicyError(
+                [
+                    ErrorDetail(
+                        code="INVALID_DECLARATION",
+                        stage="tool_selection",
+                        control_id=rule_id,
+                        message="Selected tool is not authorized.",
+                    )
+                ],
+                1,
+            )
+        pair = (server, tool)
+        if pair not in pairs:
+            pairs.append(pair)
+    return pairs
+
+
+def _bindings_from_prediction(
+    prediction: Any,
+    rule_id: str,
+    catalog: dict[str, ParameterDeclaration],
+    tools: dict[str, list[str]],
+    allowed_pairs: set[tuple[str, str]] | None = None,
+) -> tuple[dict[str, ParameterDeclaration], dict[str, ParameterDeclaration], list[EvidenceDraft]]:
+    raw_new = getattr(prediction, "new_parameters", None)
+    if raw_new is None:
+        raw_new = {}
+    new_params = _parse_parameters(raw_new, "evidence_bindings")
+    merged = _merge_catalog_additions(rule_id, catalog, new_params, "evidence_bindings")
+    try:
+        evidence = [EvidenceDraft.model_validate(value) for value in prediction.evidence]
+        _validate_evidence_bindings(evidence, merged, tools, allowed_pairs)
+        return merged, new_params, evidence
+    except (ValidationError, ValueError, AttributeError, TypeError, EvidenceError) as exc:
+        raise PolicyError(
+            [
+                ErrorDetail(
+                    code="INVALID_DECLARATION",
+                    stage="evidence_bindings",
+                    control_id=rule_id,
+                    message="Invalid evidence binding declaration.",
+                )
+            ],
+            1,
+        ) from exc
+
+
+def collect_preliminary_parameters(
     request: PolicyCreateRequest,
     ctx: InvocationContext,
     config: PolicyConfig,
     lm: Any,
     servers: dict[str, MCPContainerConfig] | None = None,
-) -> list[dict[str, Any]]:
-    """Collect immutable shared parameters and evidence declarations before starting MCP."""
-    catalog: dict[str, ParameterDeclaration] = {}
-    errors: list[ErrorDetail] = []
-    declared: list[dict[str, Any]] = []
-    attempts = config.trial_attempts if request.trial_attempts is None else request.trial_attempts
+) -> dict[str, ParameterDeclaration]:
+    """Run one preliminary pass over the policy to seed the atomic parameter catalog."""
     tools = _tool_catalog(config, servers)
-    for rule in rules:
-        with ctx.stage("parameters", {"control_id": rule["id"]}) as stage:
-            prediction = run_signature(
-                lm,
-                RuleEvidenceAndParametersSignature,
-                stage=stage,
-                rule=rule,
-                catalog={key: value.model_dump(mode="json") for key, value in catalog.items()},
-                tools=tools,
-                tool_metadata={},
-                construction_context=request.construction_context,
-                feedback="",
-            )
-            parameters, evidence = _declarations(prediction, tools)
-            for name, parameter in parameters.items():
-                if name in catalog and _catalog_entry(catalog[name]) != _catalog_entry(parameter):
-                    raise PolicyError(
-                        [
-                            ErrorDetail(
-                                code="PARAMETER_CONFLICT",
-                                stage="parameters",
-                                control_id=rule["id"],
-                                parameter=name,
-                                message=f"Conflicting declaration for '{name}'.",
-                            )
-                        ],
-                        1,
-                    )
-                catalog.setdefault(name, parameter)
-            if attempts > 0:
-                errors.extend(_missing_trials(rule["id"], parameters))
-            declared.append({**rule, "parameters": parameters, "evidence": evidence})
-    if errors:
-        raise PolicyError(errors, 1)
-    return declared
+    with ctx.stage("policy_parameters") as stage:
+        prediction = run_signature(
+            lm,
+            PolicyParametersSignature,
+            stage=stage,
+            policy_text=request.policy_text,
+            construction_context=request.construction_context,
+            tools=tools,
+        )
+        parameters = _parse_parameters(prediction.parameters, "policy_parameters")
+        stage.output = {"parameter_names": list(parameters)}
+    return parameters
+
+
+def select_rule_tools(
+    rule: dict[str, Any],
+    tools: dict[str, list[str]],
+    ctx: InvocationContext,
+    lm: Any,
+    feedback: str = "",
+    retry: bool = False,
+) -> list[tuple[str, str]]:
+    """Select authorized MCP `(server, tool)` pairs for one rule."""
+    meta: dict[str, Any] = {"control_id": rule["id"]}
+    if retry:
+        meta["retry"] = True
+    with ctx.stage("tool_selection", meta) as stage:
+        prediction = run_signature(
+            lm,
+            RuleToolSelectionSignature,
+            stage=stage,
+            rule={key: rule[key] for key in ("id", "description", "tags", "source") if key in rule},
+            tools=tools,
+            feedback=feedback,
+        )
+        pairs = _validate_selected_tools(prediction.selected_tools, tools, rule["id"])
+        stage.output = {"selected_tools": [{"server": s, "tool": t} for s, t in pairs]}
+    return pairs
+
+
+def bind_rule_evidence(
+    rule: dict[str, Any],
+    request: PolicyCreateRequest,
+    catalog: dict[str, ParameterDeclaration],
+    selected_tools: list[tuple[str, str]],
+    tool_metadata: dict[str, Any],
+    tools: dict[str, list[str]],
+    ctx: InvocationContext,
+    lm: Any,
+    feedback: str = "",
+    retry: bool = False,
+) -> tuple[dict[str, ParameterDeclaration], dict[str, ParameterDeclaration], list[EvidenceDraft]]:
+    """Bind selected tool arguments to catalog parameters, literals, or safe templates."""
+    meta: dict[str, Any] = {"control_id": rule["id"]}
+    if retry:
+        meta["retry"] = True
+    rule_data = {key: rule[key] for key in ("id", "description", "tags", "source") if key in rule}
+    with ctx.stage("evidence_bindings", meta) as stage:
+        prediction = run_signature(
+            lm,
+            RuleEvidenceBindingsSignature,
+            stage=stage,
+            rule=rule_data,
+            catalog={key: value.model_dump(mode="json") for key, value in catalog.items()},
+            selected_tools=[{"server": s, "tool": t} for s, t in selected_tools],
+            tool_metadata=_sanitize(tool_metadata),
+            construction_context=request.construction_context,
+            feedback=feedback,
+        )
+        merged, new_params, evidence = _bindings_from_prediction(
+            prediction, rule["id"], catalog, tools, set(selected_tools)
+        )
+    return merged, new_params, evidence
+
+
+def _missing_trials(
+    rule_id: str,
+    parameters: dict[str, ParameterDeclaration],
+    required_names: set[str] | None = None,
+) -> list[ErrorDetail]:
+    targets = parameters if required_names is None else {k: v for k, v in parameters.items() if k in required_names}
+    return [
+        ErrorDetail(
+            code="MISSING_CONSTRUCTION_CONTEXT",
+            stage="evidence_bindings",
+            control_id=rule_id,
+            parameter=name,
+            message=f"A trial value for parameter '{name}' is required.",
+        )
+        for name, declaration in targets.items()
+        if declaration.required and not declaration.has_default and not declaration.has_construction_value
+    ]
 
 
 def _test_parameters(control: ControlDefinition, explicit: dict[str, Any]) -> dict[str, Any]:
@@ -276,19 +449,6 @@ def _validate_completeness_tests(control: ControlDefinition) -> None:
             raise _test_failure(control, "Synthetic evidence completeness test failed.")
 
 
-def _final_evidence(drafts: list[EvidenceDraft], checks: dict[str, Any]) -> list[EvidenceDeclaration]:
-    if not isinstance(checks, dict) or checks.keys() != {draft.name for draft in drafts}:
-        raise ValueError("Completeness and trace settings must match the evidence names.")
-    fields = {"complete_when", "trace_safe_text_paths", "trace_redact_paths"}
-    declarations = []
-    for draft in drafts:
-        settings = checks[draft.name]
-        if not isinstance(settings, dict) or not settings.keys() <= fields:
-            raise ValueError("Unexpected field in evidence completeness settings.")
-        declarations.append(EvidenceDeclaration.model_validate({**draft.model_dump(mode="json"), **settings}))
-    return declarations
-
-
 def _last_call_id(stage: Any) -> str | None:
     calls = getattr(stage, "llm_calls", None) or []
     return calls[-1].get("call_id") if calls else None
@@ -318,6 +478,158 @@ def _capture_snapshot(
     (root / f"{control_id}.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
+def _author_error(code: str, stage: str, control_id: str, message: str) -> PolicyError:
+    return PolicyError([ErrorDetail(code=code, stage=stage, control_id=control_id, message=message)], 1)
+
+
+def _author_completeness(
+    rule: dict[str, Any],
+    parameters: dict[str, Any],
+    evidence: list[dict[str, Any]],
+    observations: list[dict[str, Any]],
+    tool_metadata: dict[str, Any],
+    ctx: InvocationContext,
+    lm: Any,
+    max_retries: int,
+    samples: dict[str, EvidenceSample] | None = None,
+    trace_outputs: dict[str, dict[str, Any]] | None = None,
+) -> tuple[list[EvidenceDeclaration], list[Any]]:
+    feedback = ""
+    last_code, last_detail = "INVALID_CONTROL", "Generated evidence does not match its schema."
+    with ctx.stage("completeness_authoring", {"control_id": rule["id"]}) as stage:
+        for _attempt in range(max_retries + 1):
+            completeness = run_signature(
+                lm,
+                EvidenceCompletenessSignature,
+                stage=stage,
+                rule=rule,
+                parameters=parameters,
+                evidence=evidence,
+                observations=observations,
+                tool_metadata=tool_metadata,
+                feedback=feedback,
+            )
+            call_id = _last_call_id(stage)
+            decls, err_code, err_detail = verify_completeness_attempt(
+                rule["evidence_drafts"], completeness.evidence_checks, completeness.completeness_tests, samples
+            )
+            if decls is not None:
+                ctx.attach_call_validation(call_id, True)
+                if samples is not None and trace_outputs is not None:
+                    for item in decls:
+                        trace_outputs[item.name][item.name] = sanitize_evidence(samples[item.name].data, item)
+                return decls, list(completeness.completeness_tests)
+            last_code = err_code or "INVALID_CONTROL"
+            last_detail = err_detail or "Completeness verification failed."
+            ctx.attach_call_validation(call_id, False, last_code, last_detail)
+            record_llm_validation_error("EvidenceCompletenessSignature", last_code)
+            feedback = f"Previous attempt failed [{last_code}]: {last_detail}"
+    raise _author_error(last_code, "construction", rule["id"], last_detail)
+
+
+def _author_selection(
+    rule_data: dict[str, Any],
+    parameters: dict[str, Any],
+    param_decls: dict[str, ParameterDeclaration],
+    evidence: list[dict[str, Any]],
+    observations: list[dict[str, Any]],
+    tool_metadata: dict[str, Any],
+    ctx: InvocationContext,
+    lm: Any,
+    max_retries: int,
+    evidence_data: dict[str, Any] | None = None,
+    trial_params: dict[str, Any] | None = None,
+) -> tuple[str, list[Any], list[dict[str, Any]] | None]:
+    feedback = ""
+    last_code, last_detail = "INVALID_CONTROL", "Selection authoring failed."
+    with ctx.stage("selection_authoring", {"control_id": rule_data["id"]}) as stage:
+        for _attempt in range(max_retries + 1):
+            selection = run_signature(
+                lm,
+                RuleSelectionSignature,
+                stage=stage,
+                rule=rule_data,
+                parameters=parameters,
+                evidence=evidence,
+                observations=observations,
+                tool_metadata=tool_metadata,
+                feedback=feedback,
+            )
+            call_id = _last_call_id(stage)
+            subjects, err_code, err_detail = verify_selection_attempt(
+                selection.selection, selection.selection_tests, param_decls, evidence_data, trial_params
+            )
+            if subjects is not None:
+                ctx.attach_call_validation(call_id, True)
+                return (
+                    selection.selection,
+                    list(selection.selection_tests),
+                    (subjects if evidence_data is not None else None),
+                )
+            last_code = err_code or "SYNTHETIC_TEST_FAILED"
+            last_detail = err_detail or "Selection verification failed."
+            ctx.attach_call_validation(call_id, False, last_code, last_detail)
+            record_llm_validation_error("RuleSelectionSignature", last_code)
+            feedback = f"Previous attempt failed [{last_code}]: {last_detail}"
+    raise _author_error(last_code, "synthetic_test", rule_data["id"], last_detail)
+
+
+def _author_criterion(
+    rule: dict[str, Any],
+    rule_data: dict[str, Any],
+    parameters: dict[str, Any],
+    final_evidence: list[EvidenceDeclaration],
+    selection_expr: str,
+    selection_tests: list[Any],
+    completeness_tests: list[Any],
+    ctx: InvocationContext,
+    lm: Any,
+    max_retries: int,
+    live_subjects: list[dict[str, Any]] | None,
+    trial_params: dict[str, Any],
+) -> ControlDefinition:
+    feedback = ""
+    last_code, last_detail = "INVALID_CONTROL", "Generated control does not match its schema."
+    with ctx.stage("criterion_authoring", {"control_id": rule_data["id"]}) as stage:
+        for _attempt in range(max_retries + 1):
+            criterion = run_signature(
+                lm,
+                RuleCriterionSignature,
+                stage=stage,
+                rule=rule_data,
+                parameters=parameters,
+                selection=selection_expr,
+                selection_tests=selection_tests,
+                feedback=feedback,
+            )
+            call_id = _last_call_id(stage)
+            test_cases = {
+                "selection_tests": selection_tests,
+                "criterion_tests": criterion.criterion_tests,
+                "completeness_tests": completeness_tests,
+            }
+            control, err_code, err_detail = verify_criterion_attempt(
+                rule,
+                final_evidence,
+                selection_expr,
+                criterion.criterion,
+                test_cases,
+                parameters,
+                live_subjects,
+                trial_params,
+                lambda: lm,
+            )
+            if control is not None:
+                ctx.attach_call_validation(call_id, True)
+                return control
+            last_code = err_code or "INVALID_CONTROL"
+            last_detail = err_detail or "Criterion verification failed."
+            ctx.attach_call_validation(call_id, False, last_code, last_detail)
+            record_llm_validation_error("RuleCriterionSignature", last_code)
+            feedback = f"Previous attempt failed [{last_code}]: {last_detail}"
+    raise _author_error(last_code, "synthetic_test", rule_data["id"], last_detail)
+
+
 def _build_control(
     rule: dict[str, Any],
     ctx: InvocationContext,
@@ -325,98 +637,54 @@ def _build_control(
     observations: list[dict[str, Any]],
     samples: dict[str, EvidenceSample] | None = None,
     trace_outputs: dict[str, dict[str, Any]] | None = None,
+    max_retries: int = 0,
+    trial_params: dict[str, Any] | None = None,
 ) -> ControlDefinition:
     parameters = {name: value.model_dump(mode="json") for name, value in rule["parameters"].items()}
     evidence = [item.model_dump(mode="json") for item in rule["evidence"]]
     rule_data = {key: rule[key] for key in ("id", "description", "tags", "source")}
     tool_metadata = {name: _sanitize(sample.tool_metadata) for name, sample in (samples or {}).items()}
-    with ctx.stage("completeness_authoring", {"control_id": rule["id"]}) as stage:
-        completeness = run_signature(
-            lm,
-            EvidenceCompletenessSignature,
-            stage=stage,
-            rule=rule_data,
-            parameters=parameters,
-            evidence=evidence,
-            observations=observations,
-            tool_metadata=tool_metadata,
-        )
-        comp_call = _last_call_id(stage)
-        try:
-            final_evidence = _final_evidence(rule["evidence"], completeness.evidence_checks)
-        except (ValidationError, ValueError, AttributeError) as exc:
-            ctx.attach_call_validation(comp_call, False, "INVALID_CONTROL", "Generated evidence schema invalid.")
-            record_llm_validation_error("EvidenceCompletenessSignature", "INVALID_CONTROL")
-            raise PolicyError(
-                [
-                    ErrorDetail(
-                        code="INVALID_CONTROL",
-                        stage="construction",
-                        control_id=rule["id"],
-                        message="Generated evidence does not match its schema.",
-                    )
-                ],
-                1,
-            ) from exc
-        if samples is not None and trace_outputs is not None:
-            for item in final_evidence:
-                trace_outputs[item.name][item.name] = sanitize_evidence(samples[item.name].data, item)
-    with ctx.stage("selection_authoring", {"control_id": rule["id"]}) as stage:
-        selection = run_signature(
-            lm,
-            RuleSelectionSignature,
-            stage=stage,
-            rule=rule_data,
-            parameters=parameters,
-            evidence=evidence,
-            observations=observations,
-            tool_metadata=tool_metadata,
-        )
-        sel_call = _last_call_id(stage)
-    with ctx.stage("criterion_authoring", {"control_id": rule["id"]}) as stage:
-        criterion = run_signature(
-            lm,
-            RuleCriterionSignature,
-            stage=stage,
-            rule=rule_data,
-            parameters=parameters,
-            selection=selection.selection,
-            selection_tests=selection.selection_tests,
-        )
-        crit_call = _last_call_id(stage)
-    try:
-        control = ControlDefinition.model_validate(
-            {
-                **rule,
-                "parameters": parameters,
-                "evidence": [item.model_dump(mode="json") for item in final_evidence],
-                "selection": selection.selection,
-                "criterion": criterion.criterion,
-                "test_cases": {
-                    "selection_tests": selection.selection_tests,
-                    "criterion_tests": criterion.criterion_tests,
-                    "completeness_tests": completeness.completeness_tests,
-                },
-                "creation_check": {"trial": "skipped", "criterion_executed": False},
-            }
-        )
-        for call_id in (comp_call, sel_call, crit_call):
-            ctx.attach_call_validation(call_id, True)
-        return control
-    except ValidationError as exc:
-        ctx.attach_call_validation(crit_call, False, "INVALID_CONTROL", "Control schema validation failed.")
-        record_llm_validation_error("RuleCriterionSignature", "INVALID_CONTROL")
-        raise PolicyError(
-            [
-                ErrorDetail(
-                    code="INVALID_CONTROL",
-                    stage="construction",
-                    control_id=rule["id"],
-                    message="Generated control does not match its schema.",
-                )
-            ],
-            1,
-        ) from exc
+    final_evidence, comp_tests = _author_completeness(
+        {**rule_data, "evidence_drafts": rule["evidence"]},
+        parameters,
+        evidence,
+        observations,
+        tool_metadata,
+        ctx,
+        lm,
+        max_retries,
+        samples,
+        trace_outputs,
+    )
+    evidence_data = {name: sample.data for name, sample in samples.items()} if samples is not None else None
+    resolved_trial = trial_params if trial_params is not None else _trial_parameters(rule)
+    sel_expr, sel_tests, live_subjects = _author_selection(
+        rule_data,
+        parameters,
+        rule["parameters"],
+        evidence,
+        observations,
+        tool_metadata,
+        ctx,
+        lm,
+        max_retries,
+        evidence_data,
+        resolved_trial,
+    )
+    return _author_criterion(
+        rule,
+        rule_data,
+        parameters,
+        final_evidence,
+        sel_expr,
+        sel_tests,
+        comp_tests,
+        ctx,
+        lm,
+        max_retries,
+        live_subjects,
+        resolved_trial,
+    )
 
 
 async def create_controls(
@@ -427,16 +695,26 @@ async def create_controls(
     lm: Any,
     servers: dict[str, MCPContainerConfig] | None = None,
 ) -> PolicyCreateResult:
-    """Construct controls and return all controls only when every validation succeeds."""
+    """Construct controls using preliminary parameters, per-rule binding, and pruning."""
     try:
         rules = decompose_policy(request, ctx, lm)
-        rules = collect_declarations(rules, request, ctx, config, lm, servers)
+        tools = _tool_catalog(config, servers)
+        catalog = collect_preliminary_parameters(request, ctx, config, lm, servers)
         attempts = config.trial_attempts if request.trial_attempts is None else request.trial_attempts
         if attempts:
-            return await _create_with_trials(rules, request, ctx, config, collector_factory, lm, attempts, servers)
-        controls = [_build_control(rule, ctx, lm, []) for rule in rules]
-        for control in controls:
-            validate_synthetic_tests(control, lambda: lm)
+            return await _create_with_trials(
+                rules, catalog, tools, request, ctx, config, collector_factory, lm, attempts
+            )
+        controls: list[ControlDefinition] = []
+        for rule in rules:
+            selected_tools = select_rule_tools(rule, tools, ctx, lm)
+            merged_catalog, _new_params, evidence = bind_rule_evidence(
+                rule, request, catalog, selected_tools, {}, tools, ctx, lm
+            )
+            catalog = merged_catalog
+            rule_with_bindings = {**rule, "parameters": catalog, "evidence": evidence}
+            control = _build_control(rule_with_bindings, ctx, lm, [], max_retries=config.authoring_max_retries)
+            controls.append(control)
         return PolicyCreateResult(invocation_id=ctx.invocation_id, controls=controls)
     except PolicyError as exc:
         return PolicyCreateResult(invocation_id=ctx.invocation_id, errors=exc.errors)
@@ -453,21 +731,22 @@ async def create_controls(
 
 async def _create_with_trials(
     rules: list[dict[str, Any]],
+    catalog: dict[str, ParameterDeclaration],
+    tools: dict[str, list[str]],
     request: PolicyCreateRequest,
     ctx: InvocationContext,
     config: PolicyConfig,
     collector_factory: Callable[[], Any],
     lm: Any,
     attempts: int,
-    servers: dict[str, MCPContainerConfig] | None,
 ) -> PolicyCreateResult:
     controls: list[ControlDefinition] = []
-    catalog = {name: declaration for rule in rules for name, declaration in rule["parameters"].items()}
+    working_catalog = dict(catalog)
     try:
         async with collector_factory() as collector:
             for rule in rules:
-                control = await _construct_with_trial(
-                    rule, request, catalog, ctx, config, collector, lm, attempts, servers
+                control, working_catalog = await _construct_with_trial(
+                    rule, request, working_catalog, tools, ctx, config, collector, lm, attempts
                 )
                 controls.append(control)
     except ServerUnavailableError as exc:
@@ -562,33 +841,53 @@ async def _construct_with_trial(
     rule: dict[str, Any],
     request: PolicyCreateRequest,
     catalog: dict[str, ParameterDeclaration],
+    tools: dict[str, list[str]],
     ctx: InvocationContext,
     config: PolicyConfig,
     collector: EvidenceCollector,
     lm: Any,
     attempts: int,
-    servers: dict[str, MCPContainerConfig] | None,
-) -> ControlDefinition:
+) -> tuple[ControlDefinition, dict[str, ParameterDeclaration]]:
     last_error: PolicyError | None = None
     recorded: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for attempt in range(attempts):
         try:
-            if attempt:
-                assert last_error is not None
-                metadata = collector.known_metadata(rule["evidence"])
-                rule = _retry_declarations(rule, request, catalog, ctx, config, lm, last_error, servers, metadata)
-            parameters = _trial_parameters(rule)
-            samples, trace_outputs = await _discovery_samples(rule, parameters, ctx, collector, recorded)
+            feedback = str(last_error) if attempt and last_error is not None else ""
+            selected_tools = select_rule_tools(rule, tools, ctx, lm, feedback=feedback, retry=bool(attempt))
+            tool_metadata = await collector.inspect_tools(selected_tools)
+            merged_catalog, _new_params, evidence = bind_rule_evidence(
+                rule,
+                request,
+                catalog,
+                selected_tools,
+                tool_metadata,
+                tools,
+                ctx,
+                lm,
+                feedback=feedback,
+                retry=bool(attempt),
+            )
+            missing = _missing_trials(rule["id"], merged_catalog, _referenced_evidence_params(evidence))
+            if missing:
+                raise PolicyError(missing, 1)
+            rule_with_bindings = {**rule, "parameters": merged_catalog, "evidence": evidence}
+            parameters = _trial_parameters(rule_with_bindings)
+            samples, trace_outputs = await _discovery_samples(rule_with_bindings, parameters, ctx, collector, recorded)
             _capture_snapshot(ctx, rule["id"], samples, parameters)
-            evidence = {name: sample.data for name, sample in samples.items()}
-            observations = _discover(rule, evidence, parameters, ctx, config, lm)
-            control = _build_control(rule, ctx, lm, observations, samples, trace_outputs)
-            validate_synthetic_tests(control, lambda: lm)
-            for item in control.evidence:
-                require_complete(item, samples[item.name])
-            _run_trial(control, evidence, parameters, lm)
+            evidence_data = {name: sample.data for name, sample in samples.items()}
+            observations = _discover(rule_with_bindings, evidence_data, parameters, ctx, config, lm)
+            control = _build_control(
+                rule_with_bindings,
+                ctx,
+                lm,
+                observations,
+                samples,
+                trace_outputs,
+                max_retries=config.authoring_max_retries,
+                trial_params=parameters,
+            )
             record_creation_attempt("ok", attempt + 1)
-            return control
+            return control, merged_catalog
         except PolicyError as exc:
             last_error = exc
         except EvidenceError as exc:
@@ -621,50 +920,3 @@ async def _discovery_samples(
             trace_outputs[item.name] = recorded[key]
             samples[item.name] = sample
     return samples, trace_outputs
-
-
-def _retry_declarations(
-    rule: dict[str, Any],
-    request: PolicyCreateRequest,
-    catalog: dict[str, ParameterDeclaration],
-    ctx: InvocationContext,
-    config: PolicyConfig,
-    lm: Any,
-    failure: PolicyError,
-    servers: dict[str, MCPContainerConfig] | None,
-    tool_metadata: dict[str, Any],
-) -> dict[str, Any]:
-    rule_data = {key: rule[key] for key in ("id", "description", "tags", "source")}
-    tools = _tool_catalog(config, servers)
-    with ctx.stage("parameters", {"control_id": rule["id"], "retry": True}) as stage:
-        prediction = run_signature(
-            lm,
-            RuleEvidenceAndParametersSignature,
-            stage=stage,
-            rule=rule_data,
-            catalog={key: value.model_dump(mode="json") for key, value in catalog.items()},
-            tools=tools,
-            tool_metadata=_sanitize(tool_metadata),
-            construction_context=request.construction_context,
-            feedback=str(failure),
-        )
-        parameters, evidence = _declarations(prediction, tools)
-        for name, declaration in parameters.items():
-            if name in catalog and _catalog_entry(catalog[name]) != _catalog_entry(declaration):
-                raise PolicyError(
-                    [
-                        ErrorDetail(
-                            code="PARAMETER_CONFLICT",
-                            stage="parameters",
-                            control_id=rule["id"],
-                            parameter=name,
-                            message=f"Conflicting declaration for '{name}'.",
-                        )
-                    ],
-                    1,
-                )
-            catalog.setdefault(name, declaration)
-        missing = _missing_trials(rule["id"], parameters)
-        if missing:
-            raise PolicyError(missing, 1)
-        return {**rule_data, "parameters": parameters, "evidence": evidence}

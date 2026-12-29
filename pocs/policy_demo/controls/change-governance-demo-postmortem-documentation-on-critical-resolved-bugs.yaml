@@ -1,0 +1,154 @@
+id: change-governance-demo-postmortem-documentation-on-critical-resolved-bugs
+description: Every Bug issue with Highest priority in Done status must include a Postmortem
+  link or document reference in its Jira description.
+tags:
+- blog-demo
+- jira-issue
+- bug
+- highest-priority
+- done
+- postmortem
+- PAY
+source:
+  policy: change-governance-demo
+  rule: postmortem-documentation-on-critical-resolved-bugs
+  excerpt: Every `Bug` issue with `Highest` priority in `Done` status must include
+    a `Postmortem:` link or document reference in its Jira description.
+parameters:
+  jira_project:
+    description: Jira project key used to scope issue references.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{1,9}$
+    construction_value: PAY
+evidence:
+- name: Search completed highest-priority bugs missing postmortem documentation
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project} AND issuetype = Bug AND priority = Highest
+        AND status = Done AND (description is EMPTY OR description !~ "Postmortem")
+    fields:
+      literal: description,issuetype,priority,status
+    limit:
+      literal: 50
+  complete_when: '($jql := arguments.jql; $issues := data.issues; $scope_ok := $type($jql)
+    = "string" and $contains($jql, "project = PAY") and $contains($jql, "issuetype
+    = Bug") and $contains($jql, "priority = Highest") and $contains($jql, "status
+    = Done") and $contains($jql, "description is EMPTY") and $contains($jql, "description
+    !~") and $contains($jql, "Postmortem"); $fields_ok := $type(arguments.fields)
+    = "string" and $contains(arguments.fields, "description") and $contains(arguments.fields,
+    "issuetype") and $contains(arguments.fields, "priority") and $contains(arguments.fields,
+    "status"); $pagination_ok := $exists(data.total) and $type(data.total) = "number"
+    and data.total >= 0 ? $count($issues) = data.total : ($exists(arguments.limit)
+    and $type(arguments.limit) = "number" ? $count($issues) < arguments.limit : ($exists(data.max_results)
+    and $type(data.max_results) = "number" and $count($issues) < data.max_results));
+    $type(data) = "object" and $type($issues) = "array" and $scope_ok and $fields_ok
+    and $pagination_ok and $not($exists(response.isError) and response.isError = true))'
+selection: '$append([], $map($append([], evidence.`Search completed highest-priority
+  bugs missing postmortem documentation`.issues), function($issue) { {"id": $string($issue.key),
+  "descriptive_id": $exists($issue.fields.summary) ? $string($issue.fields.summary)
+  : $string($issue.key), "description": $issue.fields.description, "issuetype": $issue.fields.issuetype.name,
+  "priority": $issue.fields.priority.name, "status": $issue.fields.status.name} }))'
+criterion:
+  mode: deterministic
+  expression: subject.issuetype != 'Bug' || subject.priority != 'Highest' || subject.status
+    != 'Done' || (has(subject.description) && type(subject.description) == type('')
+    && subject.description.matches('(?s).*Postmortem\\s*:\\s*\\S+.*'))
+  violation_message: A Bug with Highest priority in Done status must include a non-empty
+    Postmortem link or document reference in its Jira description.
+test_cases:
+  completeness_tests:
+  - description: Complete scoped search with an empty result set and matching total.
+    evidence: Search completed highest-priority bugs missing postmortem documentation
+    context:
+      data:
+        total: 0
+        start_at: 0
+        max_results: 50
+        issues: []
+      arguments:
+        jql: project = PAY AND issuetype = Bug AND priority = Highest AND status =
+          Done AND (description is EMPTY OR description !~ "Postmortem")
+        fields: description,issuetype,priority,status
+        limit: 50
+      response: {}
+    expected_complete: true
+  - description: Incomplete search because the returned issue count is less than the
+      reported total.
+    evidence: Search completed highest-priority bugs missing postmortem documentation
+    context:
+      data:
+        total: 3
+        start_at: 0
+        max_results: 50
+        issues:
+        - {}
+        - {}
+      arguments:
+        jql: project = PAY AND issuetype = Bug AND priority = Highest AND status =
+          Done AND (description is EMPTY OR description !~ "Postmortem")
+        fields: description,issuetype,priority,status
+        limit: 50
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select a returned in-scope Jira issue and project its rule-relevant
+      fields.
+    mock_evidence:
+      Search completed highest-priority bugs missing postmortem documentation:
+        issues:
+        - key: PAY-101
+          fields:
+            summary: Payment outage
+            description: Incident details
+            issuetype:
+              name: Bug
+            priority:
+              name: Highest
+            status:
+              name: Done
+    parameters: {}
+    expected_subjects:
+    - id: PAY-101
+      descriptive_id: Payment outage
+      description: Incident details
+      issuetype: Bug
+      priority: Highest
+      status: Done
+  - description: No Jira issues were returned, so there are no candidate subjects
+      to evaluate.
+    mock_evidence:
+      Search completed highest-priority bugs missing postmortem documentation:
+        issues: []
+    parameters: {}
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: A resolved Highest-priority Bug includes a Postmortem link in its
+      description.
+    subject:
+      id: PAY-102
+      descriptive_id: Payment outage
+      description: 'Incident details. Postmortem: https://docs.example.com/payment-outage'
+      issuetype: Bug
+      priority: Highest
+      status: Done
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: A resolved Highest-priority Bug has no Postmortem link or document
+      reference in its description.
+    subject:
+      id: PAY-101
+      descriptive_id: Payment outage
+      description: Incident details
+      issuetype: Bug
+      priority: Highest
+      status: Done
+    parameters: {}
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: false
+  outcome: NOT_APPLICABLE

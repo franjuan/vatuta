@@ -6,27 +6,31 @@ from pathlib import Path
 from typing import Any
 
 import dspy
-from dspy.adapters.chat_adapter import ChatAdapter
 from dspy.teleprompt import GEPA
 
 from evals.policy.extract_samples import SIGNATURE_INPUTS
 from evals.policy.metrics import METRIC_REGISTRY
 from src.llm.provider import LLMProviderManager
 from src.models.config import ConfigLoader
+from src.policy.llm_runner import PolicyChatAdapter
 from src.policy.programs import DEFAULT_COMPILED_DIR
 from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
 from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
 from src.policy.signatures.policy_check_parameter_extraction import PolicyCheckParameterExtractionSignature
 from src.policy.signatures.policy_check_rule_selection import PolicyCheckRuleSelectionSignature
 from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from src.policy.signatures.policy_parameters import PolicyParametersSignature
 from src.policy.signatures.rule_criterion import RuleCriterionSignature
-from src.policy.signatures.rule_evidence_and_parameters import RuleEvidenceAndParametersSignature
+from src.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
 from src.policy.signatures.rule_selection import RuleSelectionSignature
+from src.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
 from src.policy.signatures.semantic_criterion import SemanticCriterionSignature
 
 SIGNATURES: dict[str, type[dspy.Signature]] = {
     "PolicyDecompositionSignature": PolicyDecompositionSignature,
-    "RuleEvidenceAndParametersSignature": RuleEvidenceAndParametersSignature,
+    "PolicyParametersSignature": PolicyParametersSignature,
+    "RuleToolSelectionSignature": RuleToolSelectionSignature,
+    "RuleEvidenceBindingsSignature": RuleEvidenceBindingsSignature,
     "EvidenceDiscoverySignature": EvidenceDiscoverySignature,
     "EvidenceCompletenessSignature": EvidenceCompletenessSignature,
     "RuleSelectionSignature": RuleSelectionSignature,
@@ -37,8 +41,10 @@ SIGNATURES: dict[str, type[dspy.Signature]] = {
 }
 
 
-def load_dataset(path: Path, signature_name: str, split: str | None = None) -> list[dspy.Example]:
-    """Load `dspy.Example` records from a JSONL file, optionally filtered by `split`."""
+def load_dataset(
+    path: Path, signature_name: str, split: str | None = None, gold_source: str | None = None
+) -> list[dspy.Example]:
+    """Load `dspy.Example` records from a JSONL file, optionally filtered by `split` and `gold_source`."""
     input_keys = SIGNATURE_INPUTS[signature_name]
     examples: list[dspy.Example] = []
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -47,9 +53,16 @@ def load_dataset(path: Path, signature_name: str, split: str | None = None) -> l
         row = json.loads(line)
         if split is not None and row.get("split", "train") != split:
             continue
+        if gold_source not in (None, "all") and row.get("gold_source", "human_curated") != gold_source:
+            continue
         fields = {**row.get("inputs", {}), **row.get("gold", {})}
         examples.append(dspy.Example(**fields).with_inputs(*input_keys))
     return examples
+
+
+def _extract_score(item: Any) -> float:
+    raw = item[2] if isinstance(item, tuple) and len(item) >= 3 else item
+    return float(raw.score) if hasattr(raw, "score") else float(raw)
 
 
 def evaluate_program(
@@ -60,10 +73,10 @@ def evaluate_program(
     num_threads: int = 2,
 ) -> dict[str, Any]:
     """Evaluate a DSPy program on `dataset` and return aggregate score + per-case feedback."""
-    with dspy.context(lm=lm, adapter=ChatAdapter(use_json_adapter_fallback=False)):
+    with dspy.context(lm=lm, adapter=PolicyChatAdapter()):
         evaluator = dspy.Evaluate(devset=dataset, metric=metric, num_threads=num_threads, display_progress=False)
         result = evaluator(program)
-    scores = [float(item.score) if hasattr(item, "score") else float(item) for item in getattr(result, "results", [])]
+    scores = [_extract_score(item) for item in getattr(result, "results", [])]
     avg = sum(scores) / len(scores) if scores else 0.0
     return {"score": round(avg, 4), "count": len(dataset)}
 
@@ -89,7 +102,7 @@ def compile_with_gepa(
         num_threads=num_threads,
         add_format_failure_as_feedback=True,
     )
-    with dspy.context(lm=task_lm, adapter=ChatAdapter(use_json_adapter_fallback=False)):
+    with dspy.context(lm=task_lm, adapter=PolicyChatAdapter()):
         compiled = optimizer.compile(student, trainset=trainset, valset=valset or trainset)
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / f"{signature_name}.json"
@@ -107,6 +120,12 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_COMPILED_DIR)
     parser.add_argument("--auto", choices=("light", "medium", "heavy"), default="light")
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument(
+        "--gold-source",
+        choices=("all", "human_curated", "self_repair_verified"),
+        default="all",
+        help="Filter dataset rows by gold_source provenance.",
+    )
     args = parser.parse_args()
 
     cfg = ConfigLoader.load(str(args.config))
@@ -117,8 +136,8 @@ def main() -> None:
 
     sig = SIGNATURES[args.signature]
     metric = METRIC_REGISTRY[args.signature]
-    trainset = load_dataset(args.dataset, args.signature, split="train")
-    valset = load_dataset(args.dataset, args.signature, split="val") or trainset
+    trainset = load_dataset(args.dataset, args.signature, split="train", gold_source=args.gold_source)
+    valset = load_dataset(args.dataset, args.signature, split="val", gold_source=args.gold_source) or trainset
 
     if args.mode == "eval":
         report = evaluate_program(dspy.Predict(sig), valset, metric, task_lm, args.threads)

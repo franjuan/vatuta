@@ -5,22 +5,25 @@ import json
 from pathlib import Path
 from typing import Any
 
+from evals.policy.mine_repairs import mine_repairs_directory
 from src.policy.trace import TEXT_REDACTED, redact_secrets
 
 SIGNATURE_INPUTS: dict[str, tuple[str, ...]] = {
     "PolicyDecompositionSignature": ("policy_text", "construction_context"),
-    "RuleEvidenceAndParametersSignature": (
+    "PolicyParametersSignature": ("policy_text", "construction_context", "tools"),
+    "RuleToolSelectionSignature": ("rule", "tools", "feedback"),
+    "RuleEvidenceBindingsSignature": (
         "rule",
         "catalog",
-        "tools",
+        "selected_tools",
         "tool_metadata",
         "construction_context",
         "feedback",
     ),
     "EvidenceDiscoverySignature": ("rule", "available_evidence", "available_parameters", "observations"),
-    "EvidenceCompletenessSignature": ("rule", "parameters", "evidence", "observations", "tool_metadata"),
-    "RuleSelectionSignature": ("rule", "parameters", "evidence", "observations", "tool_metadata"),
-    "RuleCriterionSignature": ("rule", "parameters", "selection", "selection_tests"),
+    "EvidenceCompletenessSignature": ("rule", "parameters", "evidence", "observations", "tool_metadata", "feedback"),
+    "RuleSelectionSignature": ("rule", "parameters", "evidence", "observations", "tool_metadata", "feedback"),
+    "RuleCriterionSignature": ("rule", "parameters", "selection", "selection_tests", "feedback"),
     "SemanticCriterionSignature": ("condition", "subject_ref", "subject"),
     "PolicyCheckRuleSelectionSignature": ("prompt", "observations"),
     "PolicyCheckParameterExtractionSignature": ("prompt", "parameters"),
@@ -108,8 +111,18 @@ def main() -> None:
     parser.add_argument("--traces", type=Path, required=True, help="Root trace directory (e.g. logs/policy_demo).")
     parser.add_argument("--output", type=Path, required=True, help="Output directory for per-signature JSONL.")
     parser.add_argument("--snapshots", type=Path, default=None, help="Optional capture_eval_dir path.")
+    parser.add_argument(
+        "--mine-repairs",
+        type=Path,
+        default=None,
+        help="Optional output dir for mined self_repair_verified DSPy datasets.",
+    )
     args = parser.parse_args()
     counts = extract_directory(args.traces, args.output, args.snapshots)
+    if args.mine_repairs is not None:
+        repairs = mine_repairs_directory(args.traces, args.mine_repairs, args.snapshots)
+        print(json.dumps({"extracted": counts, "repairs_mined": repairs}, indent=2))
+        return
     print(json.dumps(counts, indent=2))
 
 

@@ -1,6 +1,6 @@
 # Policy Validation Engine: Technical Design
 
-**Updated**: 2026-11-22
+**Updated**: 2026-12-29
 **Status**: Core implementation integrated and verified with hermetic tests
 **Specification**: [Functional requirements](../../specs/002-policy-checker/spec.md)
 **Decision**: [ADR-019: Stateless policy service and LLM flows](adr-019-file-based-policy-operations.md)
@@ -60,17 +60,15 @@ serve`) is deferred to the next increment.
 flowchart TD
   P["Policy text, construction context, and optional tags"] --> S0["0. Local evidence_tools catalog; no MCP"]
   S0 --> D1["1. Decompose Policy into Atomic Normative Rules"]
-  D1 --> A["Phase A: All-Rules 2.1 Sweep with SharedParameterCatalog; no MCP"]
-  A --> G{"Phase A succeeds, including required trial values?"}
-  G -->|No| X["Creation errors; no controls or MCP access"]
-  G -->|Yes| B["Phase B: Sequential Per-Rule Construction"]
-  B --> T{"trial_attempts > 0?"}
-  T -->|Yes| I["Discover and validate MCP inputSchema before evidence calls"]
-  I --> S2["2.2 Bounded In-Memory JSONata Evidence Exploration"]
-  T -->|No MCP| S3
-  S2 --> S3["2.3 Build & Validate Selection + selection_tests"]
-  S3 --> S4["2.4 Build & Validate Criterion + criterion_tests"]
-  S4 --> CD["Structured ControlDefinition objects (with tags and test_cases)"]
+  D1 --> P2["2. Preliminary Policy Parameters (PolicyParametersSignature); no MCP"]
+  P2 --> R1["3.1 Per-Rule Tool Selection (RuleToolSelectionSignature)"]
+  R1 --> T{"trial_attempts > 0?"}
+  T -->|Yes| I["Selective list_tools() for chosen tools only"]
+  T -->|No MCP| R2
+  I --> R2["3.2 Bindings (RuleEvidenceBindingsSignature): literal | parameter | template"]
+  R2 --> R3["3.3 Fetch Evidence + Bounded Discovery + Authoring"]
+  R3 --> PR["4. Deterministic Pruning of Unused Parameters"]
+  PR --> CD["Structured ControlDefinition objects (with tags and test_cases)"]
   CD --> F["Client checks all output paths, then saves new <id>.yaml files without overwriting"]
   F --> C1["Check Step 1: Rule Selection via ClientControlQuery (lightweight projection)"]
   C1 --> C2["Client deterministic load: projection=['full'], include_merged_parameters=True"]
@@ -127,67 +125,33 @@ from this increment.
      - If two conditions can fail independently and a user needs to know which one failed, they MUST be separate rules.
      - Ask: *"Would the policy author consider these two conditions two distinct violations?"* If yes, split them into
        separate rules.
-2. **Step 2, Phase A — All-Rules Parameter & Evidence Sweep (`RuleEvidenceAndParametersSignature` across `r_1..r_N`)**:
-   - Run Step 2.1 across all decomposed rules `r_1 ... r_N` first, passing the cumulative `SharedParameterCatalog`
-     (`name`, `description`, `value_schema`, `construction_value`, `default`).
-   - **`SharedParameterCatalog` Compatibility Rule**: Two parameters share the same parameter name **only** when their
-     `value_schema`, `construction_value`, and `default` match. If any of those three differ despite similar semantics,
-     it is effectively a distinct parameter: the constructor must either align to the catalog entry or use a distinct
-     parameter name. Declarations already shared with another rule are immutable: adapt the current rule to the
-     existing declaration or use a distinct name. Late declarations and retries cannot invalidate prior rules.
-   - Keep tentative catalog changes local to the current attempt; publish only validated changes. Failed attempts
-     discard their tentative additions and edits, leaving the accepted catalog unchanged for later rules and retries.
-   - Deduce each rule's initial parameters (`construction_value` is optional when `trial_attempts == 0`), declaring only
-     the minimum necessary parameters (`parameters: {}` when none are needed), optional explicit `default`s, and
-     authorized MCP `server`, `tool`, and explicit argument bindings (`literal` or `parameter`).
-   - **Collect-All `MISSING_CONSTRUCTION_CONTEXT` Gate**: When `trial_attempts > 0`, inspect all rules after Phase A; if
-     any required parameter (`default` absent) lacks a `construction_value`, aggregate and return **all**
-      `MISSING_CONSTRUCTION_CONTEXT` errors and affected `control_id`s across all rules at once before any MCP
-      connection, `list_tools`, or server/container start.
-3. **Step 2, Phase B — Per-Rule Deep Construction (`r_1 ... r_N`) with Fail-Fast**:
-   - Execute Steps 2.2–2.5 sequentially per rule; abort immediately (**Fail-Fast**) as soon as any rule fails
-     definitively after exhausting its configured attempts.
-   - **2.2. Scalable In-Memory Source Exploration (`EvidenceDiscoverySignature` loop)**:
-     - Only after Phase A succeeds and when `trial_attempts > 0`, start/connect to the required MCP servers and
-       discover their tools. Validate declared bindings and resolved arguments against the discovered `inputSchema`
-       before making evidence calls. Fetch declared evidence once in memory (cached for the invocation by
-       `(server, tool, resolved_arguments)`) for discovery. A retry can reuse live schemas learned on earlier attempts.
-     - Allow the constructor to execute bounded exploratory JSONata projections evaluated over the root context
-       `{"evidence": ..., "parameters": ...}`:
-       - **Maximum queries**: configurable via `policy.discovery_max_queries` (default `5`, `>= 0`), with early loop
-         termination as soon as the model sets `done=True`.
-       - **Error / `missing` feedback**: syntax/runtime query errors or `missing` outcomes are returned as observations
-         within the query budget so the constructor can refine its next query.
-       - **Output truncation**: configurable via `policy.discovery_max_output_bytes` (default `4096` bytes, `> 0`),
-         appending `[TRUNCATED]` if exceeded.
-   - **2.3. Evidence Completeness (`EvidenceCompletenessSignature`)**:
-     - Author each draft call's `complete_when`, optional trace paths, and embedded completeness tests. Run complete
-       and incomplete cases even without MCP. Check live responses before live selection and let the MCP command handle
-       any required pagination.
-   - **2.4. Subject Selection (`RuleSelectionSignature`)**:
-     - Generate the JSONata `selection` and its populated and `NOT_APPLICABLE` cases.
-     - Normalize single-object JSONata selection results `{...}` to `[{...}]`, require non-whitespace `id` and
-       `descriptive_id` (`len(s.strip()) > 0`), reject duplicate subject `id`s with `DUPLICATE_SUBJECT_ID`, resolve
-       unit-test parameters with precedence `1. test_case.parameters` -> `2. default` -> `3. construction_value`, and
-       validate `selection` immediately against all `selection_tests` (mandatory even when `trial_attempts == 0`) and
-       against in-memory live evidence (when `trial_attempts > 0`).
-   - **2.5. Criterion and Criterion Unit Tests (`RuleCriterionSignature`)**:
-     - May declare additional parameters (validated against `SharedParameterCatalog`) and generates
-       `test_cases.criterion_tests` (at least one `COMPLIANT` and one `NON_COMPLIANT` synthetic `subject`) plus
-       `criterion` (preferring deterministic CEL; declaring `mode: llm` only with `condition` and
-       `deterministic_insufficiency`).
-     - Validate `criterion` immediately against all `criterion_tests` (mandatory even when `trial_attempts == 0`,
-       evaluating with CEL for `mode: deterministic` and calling `SemanticCriterionSignature` on the LLM with
-       `{{parameters.<name>}}` template substitution in `condition` for `mode: llm`) and against live trial subjects
-       (when `trial_attempts > 0`).
-   - **2.6. Full-Context Bounded Repair & Persistence**:
-     - When `trial_attempts > 1` and a rule fails in Steps 2.2–2.4 (including a parameter newly created in 2.3/2.4
-       lacking `default` and `construction_value`), re-execute from Step 2.1 carrying the full accumulated context and
-       errors from all prior stages, reusing cached in-memory MCP evidence whenever `(server, tool, resolved_arguments)`
-        are unchanged. Apply the same catalog immutability and attempt-local staging rules to every late declaration
-        and retry; a repair cannot change declarations used by other rules.
-     - Persist all three `test_cases` groups inside `ControlDefinition` so saved `<id>.yaml`
-       files include reproducible unit tests.
+2. **Step 2 — Preliminary Policy Parameters (`PolicyParametersSignature`)**:
+   - Run once over `policy_text`, `construction_context`, and local `tools` to propose a seed catalog of atomic
+     control parameters (never f-strings/templates; restrictive RE2 `pattern` regex on string identifiers). Extra
+     unused candidates are allowed and pruned deterministically in Step 4.
+3. **Step 3 — Per-Rule Isolated Construction (`r_1 ... r_N`) with Fail-Fast**:
+   - **3.1. Tool Selection (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for rule `r_i`.
+   - **Selective Live Schema Lookup (`trial_attempts > 0`)**: Connect lazily to only the servers chosen in 3.1 and
+     fetch/cache `list_tools()` metadata solely for those tools (`{}` when `trial_attempts == 0`).
+   - **3.2. Evidence Bindings (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` using `literal`,
+     `parameter`, or safe `{param}` `template` bindings against the live `inputSchema`. Interpolated string parameters
+     must declare a restrictive, non-wildcard RE2 `pattern` (or `enum` / `const`). Optional atomic `new_parameters`
+     are staged locally and committed to the working catalog only when `r_i` succeeds (shared names require matching
+     `value_schema`, `construction_value`, and `default`).
+   - **3.3. Evidence Retrieval, Exploration & Authoring**:
+     - When `trial_attempts > 0`, verify required parameters referenced by `evidence` have `default` or
+       `construction_value` (reporting `MISSING_CONSTRUCTION_CONTEXT` without calling `call_tool`). Fetch declared
+       evidence once in memory (cached by `(server, tool, resolved_arguments)`) and run bounded exploratory JSONata
+       projections (`policy.discovery_max_queries`, default `5`; `policy.discovery_max_output_bytes`, default `4096`).
+     - Author `complete_when`, trace paths, `selection`, `criterion`, and mandatory embedded unit tests; each authoring
+       stage runs a stage-local compiler, schema, synthetic-test, and live-sample verification loop up to
+       `policy.authoring_max_retries` (default `2`) passing `feedback` in-place without restarting earlier stages.
+   - **3.4. Full-Context Bounded Repair**: When `trial_attempts > 1` and Step 3 fails (exhausting stage-local retries),
+     discard tentative catalog additions and retry the rule from 3.1 carrying feedback and cached metadata/evidence.
+4. **Step 4 — Deterministic Pruning**:
+   - Compute parameters referenced in `evidence` (`parameter` and `template`), `selection` (`parameters.<name>`), and
+     `criterion` (CEL, semantic `{{parameters.<name>}}`, and `violation_message` `{parameters.<name>}`). Strip all
+     unreferenced keys from `control.parameters` and `test_cases.*.parameters`.
 
 An error-free live trial passes even if it detects violations or its selection is empty. For an empty live selection,
 retain NOT_APPLICABLE and record `criterion_executed: false` on `creation_check` (while `criterion_tests` still verify

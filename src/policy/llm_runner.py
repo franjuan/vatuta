@@ -1,6 +1,7 @@
 """Single boundary for DSPy calls: compiled programs, per-call context, and trace samples."""
 
 import logging
+import re
 import time
 import uuid
 from typing import Any, Optional, cast
@@ -17,6 +18,23 @@ from src.policy.trace import redact_secrets, sanitize_prompt_sample
 logger = logging.getLogger(__name__)
 
 PROGRAM_REGISTRY = PolicyProgramRegistry()
+_MARKER_RE = re.compile(r"^\s*\[\[\s*##\s*(\w+)\s*##\s*\]\]")
+
+
+class PolicyChatAdapter(ChatAdapter):
+    """ChatAdapter that tolerates missing whitespace inside ``[[ ## <field> ## ]]`` markers."""
+
+    def __init__(self) -> None:
+        """Initialize the adapter with JSON fallback disabled to preserve ChatAdapter semantics."""
+        super().__init__(use_json_adapter_fallback=False)
+
+    def parse(self, signature: type[dspy.Signature], completion: str) -> dict[str, Any]:
+        """Normalize marker spacing per line before delegating to ``ChatAdapter.parse``."""
+        normalized = "\n".join(
+            _MARKER_RE.sub(lambda m: f"[[ ## {m.group(1)} ## ]]", line) for line in completion.splitlines()
+        )
+        return cast(dict[str, Any], super().parse(signature, normalized))
+
 
 _SENSITIVE_SIGNATURES = {
     "SemanticCriterionSignature",
@@ -112,7 +130,7 @@ def run_signature(
     logger.info("LLM call %s started (model=%s, prompt=%s)", signature.__name__, model_name, prompt_version)
     started = time.perf_counter()
     try:
-        with dspy.context(lm=lm, adapter=ChatAdapter(use_json_adapter_fallback=False)):
+        with dspy.context(lm=lm, adapter=PolicyChatAdapter()):
             prediction = predictor(**inputs)
     except Exception:
         elapsed = time.perf_counter() - started

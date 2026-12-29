@@ -206,7 +206,16 @@ def test_successful_creation_writes_readable_trace(
                 }
             ]
         ),
-        Prediction(parameters=control["parameters"], evidence=draft_evidence(control)),
+        Prediction(parameters=control["parameters"]),
+        Prediction(
+            selected_tools=list(
+                {
+                    (item["server"], item["tool"]): {"server": item["server"], "tool": item["tool"]}
+                    for item in draft_evidence(control)
+                }.values()
+            )
+        ),
+        Prediction(new_parameters={}, evidence=draft_evidence(control)),
         completeness_prediction(control),
         selection_prediction(control),
         Prediction(criterion=control["criterion"], criterion_tests=control["test_cases"]["criterion_tests"]),
@@ -218,7 +227,13 @@ def test_successful_creation_writes_readable_trace(
     assert result.controls and not result.errors
     trace = service.read_trace(f"vatuta://traces/policy/construction/{result.invocation_id}")
     assert trace.invocation_id == result.invocation_id
-    assert {stage.name for stage in trace.stages} >= {"decomposition", "parameters", "selection_authoring"}
+    assert {stage.name for stage in trace.stages} >= {
+        "decomposition",
+        "policy_parameters",
+        "tool_selection",
+        "evidence_bindings",
+        "selection_authoring",
+    }
 
 
 def test_invocation_context_notifies_stage_start_and_finish() -> None:

@@ -1,0 +1,251 @@
+id: change-governance-demo-main-branch-commit-ticket-attribution
+description: Every non-merge commit on the main branch must include a project Jira
+  issue key in the first line of its commit message.
+tags:
+- blog-demo
+- commit
+- main-branch
+- jira-traceability
+- PAY
+source:
+  policy: change-governance-demo
+  rule: main-branch-commit-ticket-attribution
+  excerpt: Every non-merge commit on the `main` branch must include a project Jira
+    issue key (`<PROJECT>-<number>`) in the first line of its commit message.
+parameters:
+  github_owner:
+    description: GitHub repository owner or organization.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$
+    construction_value: franjuan
+  github_repo:
+    description: GitHub repository name.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
+    construction_value: vatuta-payments-demo
+  jira_project:
+    description: Jira project key used to scope issue references.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{1,9}$
+    construction_value: PAY
+evidence:
+- name: list_main_branch_commits
+  server: github
+  tool: list_commits
+  arguments:
+    owner:
+      parameter: github_owner
+    repo:
+      parameter: github_repo
+    sha:
+      literal: main
+    fields:
+      literal:
+      - sha
+      - commit
+    perPage:
+      literal: 100
+    page:
+      literal: 1
+  complete_when: $type(data) = "array" and $type(arguments.sha) = "string" and arguments.sha
+    = "main" and $type(arguments.owner) = "string" and $type(arguments.repo) = "string"
+    and $type(arguments.perPage) = "number" and $count(data[$type(sha) != "string"
+    or $type(commit.message) != "string"]) = 0 and $count(data) < arguments.perPage
+- name: search_project_jira_issues
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project}
+    fields:
+      literal: key
+    limit:
+      literal: 50
+  complete_when: '( $issues := data.issues; $project := $substringAfter(arguments.jql,
+    "project = "); $type($issues) = "array" and $contains(arguments.jql, "project
+    = ") and $project != "" and $type(arguments.limit) = "number" and $count($issues[$type(key)
+    != "string" or $substringBefore(key, "-") != $project]) = 0 and ($exists(data.total)
+    and data.total >= 0 ? $count($issues) = data.total : $count($issues) < arguments.limit)
+    )'
+selection: "(\n  $jiraKeys := $append([], $map(evidence.search_project_jira_issues.issues,\
+  \ function($issue) { $issue.key }));\n  $append([], $map(evidence.list_main_branch_commits,\
+  \ function($commit) {\n    {\n      \"id\": $string($commit.sha),\n      \"descriptive_id\"\
+  : $string($commit.sha),\n      \"message\": $commit.commit.message,\n      \"jira_issue_keys\"\
+  : $jiraKeys,\n      \"jira_project\": parameters.jira_project\n    }\n  }))\n)"
+criterion:
+  mode: deterministic
+  expression: subject.message.matches("^Merge .*") || subject.jira_issue_keys.exists(k,
+    k.matches("^" + subject.jira_project + "-[0-9]+$") && subject.message.matches("^[^\\r\\n]*"
+    + k + "([^A-Z0-9]|$)[\\s\\S]*"))
+  violation_message: The first line of this non-merge commit message must include
+    an issue key for the configured Jira project.
+test_cases:
+  completeness_tests:
+  - description: A valid, scoped main-branch commit response with fewer commits than
+      the requested page size is complete.
+    evidence: list_main_branch_commits
+    context:
+      data:
+      - sha: abc123
+        commit:
+          message: PAY-123 Add payment validation
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        sha: main
+        fields:
+        - sha
+        - commit
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: true
+  - description: A response that fills the requested commit page may be partial and
+      is incomplete.
+    evidence: list_main_branch_commits
+    context:
+      data:
+      - sha: abc123
+        commit:
+          message: PAY-123 Add payment validation
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        sha: main
+        fields:
+        - sha
+        - commit
+        perPage: 1
+        page: 1
+      response: {}
+    expected_complete: false
+  - description: A Jira response with valid project-keyed issues and fewer issues
+      than the limit is complete when total is the negative sentinel.
+    evidence: search_project_jira_issues
+    context:
+      data:
+        total: -1
+        start_at: 0
+        max_results: 50
+        issues:
+        - key: PAY-123
+      arguments:
+        jql: project = PAY
+        fields: key
+        limit: 50
+      response: {}
+    expected_complete: true
+  - description: A Jira response with a nonnegative total is incomplete when the returned
+      issue count does not equal that total.
+    evidence: search_project_jira_issues
+    context:
+      data:
+        total: 2
+        start_at: 0
+        max_results: 50
+        issues:
+        - key: PAY-123
+      arguments:
+        jql: project = PAY
+        fields: key
+        limit: 50
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select a main-branch commit with its message and project Jira issue
+      keys.
+    mock_evidence:
+      list_main_branch_commits:
+      - sha: a1b2c3d4e5f6789012345678901234567890abcd
+        commit:
+          message: PAY-123 Add payment validation
+      search_project_jira_issues:
+        total: 1
+        start_at: 0
+        max_results: 50
+        issues:
+        - id: '10001'
+          key: PAY-123
+          browse_url: https://jira.example/browse/PAY-123
+    parameters:
+      jira_project: PAY
+    expected_subjects:
+    - id: a1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: a1b2c3d4e5f6789012345678901234567890abcd
+      message: PAY-123 Add payment validation
+      jira_issue_keys:
+      - PAY-123
+      jira_project: PAY
+  - description: No commits were returned for the main branch, so there are no subjects
+      to evaluate.
+    mock_evidence:
+      list_main_branch_commits: []
+      search_project_jira_issues:
+        total: 0
+        start_at: 0
+        max_results: 50
+        issues: []
+    parameters:
+      jira_project: PAY
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: A project Jira issue key appears in the first line.
+    subject:
+      id: a1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: a1b2c3d4e5f6789012345678901234567890abcd
+      message: PAY-123 Add payment validation
+      jira_issue_keys:
+      - PAY-123
+      jira_project: PAY
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: A conventional merge commit message is exempt from the ticket requirement.
+    subject:
+      id: b1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: b1b2c3d4e5f6789012345678901234567890abcd
+      message: 'Merge pull request #42 from feature/payments'
+      jira_issue_keys: []
+      jira_project: PAY
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: The commit message has no project Jira issue key.
+    subject:
+      id: c1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: c1b2c3d4e5f6789012345678901234567890abcd
+      message: Add payment validation
+      jira_issue_keys:
+      - PAY-123
+      jira_project: PAY
+    parameters: {}
+    expected_state: NON_COMPLIANT
+  - description: The Jira issue key appears only after the first line.
+    subject:
+      id: d1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: d1b2c3d4e5f6789012345678901234567890abcd
+      message: 'Add payment validation
+
+        PAY-123'
+      jira_issue_keys:
+      - PAY-123
+      jira_project: PAY
+    parameters: {}
+    expected_state: NON_COMPLIANT
+  - description: An issue key for another project does not satisfy the requirement.
+    subject:
+      id: e1b2c3d4e5f6789012345678901234567890abcd
+      descriptive_id: e1b2c3d4e5f6789012345678901234567890abcd
+      message: OPS-456 Update deployment
+      jira_issue_keys:
+      - OPS-456
+      jira_project: PAY
+    parameters: {}
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true

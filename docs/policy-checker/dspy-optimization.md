@@ -5,13 +5,15 @@ subsystem (`src/policy/`). RAG (`src/rag/`) and ingestion sources (`src/sources/
 
 ## 1. Signatures and Composable Modules
 
-All 9 Policy Checker signatures are invoked through `run_signature()` in `src/policy/llm_runner.py` and resolved by
+All 11 Policy Checker signatures are invoked through `run_signature()` in `src/policy/llm_runner.py` and resolved by
 `PolicyProgramRegistry` (`src/policy/programs.py`):
 
 | Flow | Stage | Signature | Composable Loop Module |
 | --- | --- | --- | --- |
 | `create` | `decomposition` | `PolicyDecompositionSignature` | — |
-| `create` | `parameters` | `RuleEvidenceAndParametersSignature` | — |
+| `create` | `policy_parameters` | `PolicyParametersSignature` | — |
+| `create` | `tool_selection` | `RuleToolSelectionSignature` | — |
+| `create` | `evidence_bindings` | `RuleEvidenceBindingsSignature` | — |
 | `create` | `evidence_discovery` | `EvidenceDiscoverySignature` | `EvidenceDiscoveryModule` |
 | `create` | `completeness_authoring` | `EvidenceCompletenessSignature` | — |
 | `create` | `selection_authoring` | `RuleSelectionSignature` | — |
@@ -33,12 +35,19 @@ All 9 Policy Checker signatures are invoked through `run_signature()` in `src/po
    `redact_secrets()` remains active on both traces and snapshots so credentials and tokens are never stored.
 2. Run `vatuta policy create`, `execute`, or `check`. Each `llm_calls` entry records `call_id`, `prompt_version`,
    `demo_count`, and downstream `validation` (`{passed, error_code?, detail?}`).
-3. Extract records to JSONL:
+3. Extract records (and optionally mine verified self-repair trajectories) to JSONL:
 
    ```bash
    poetry run python -m evals.policy.extract_samples \
-     --traces logs/policy_demo --snapshots logs/policy_eval_snapshots --output /tmp/extracted
+     --traces logs/policy_demo --snapshots logs/policy_eval_snapshots \
+     --output /tmp/extracted --mine-repairs /tmp/mined_repairs
    ```
+
+   `--mine-repairs` pairs `(attempt 1 failed with feedback="" -> verified attempt k)` trajectories from successful
+   invocations into `evals/policy/datasets/`-compatible JSONL records tagged with `"gold_source":
+   "self_repair_verified"` (silver data proving `pass@1` failure + formal DSL correctness; promote to
+   `"human_curated"` after a quick business-semantics check). Filter by provenance in `optimize.py` with
+   `--gold-source all | human_curated | self_repair_verified`.
 
 4. Curate `gold` labels and split into `train` / `val`:
    - `extract_samples.py` outputs `{inputs, response, validation, snapshot}` without inventing `gold` expectations.
@@ -47,8 +56,9 @@ All 9 Policy Checker signatures are invoked through `run_signature()` in `src/po
      {...}, "gold": {...}}`:
      - Populate deterministic replay fixtures from `snapshot` (`live_schemas` from `tool_metadata`, `mock_evidence`
        from `evidence`).
-     - Add signature-specific expectations: `expected_rule_count` (`PolicyDecompositionSignature`), `expected_tools`
-       (`RuleEvidenceAndParametersSignature`), `gold_completeness_cases` (`EvidenceCompletenessSignature`),
+     - Add signature-specific expectations: `expected_rule_count` (`PolicyDecompositionSignature`),
+       `expected_parameters` (`PolicyParametersSignature`), `expected_tools` (`RuleToolSelectionSignature` and
+       `RuleEvidenceBindingsSignature`), `gold_completeness_cases` (`EvidenceCompletenessSignature`),
        `gold_selection_cases` (`RuleSelectionSignature`), `gold_subjects` (`RuleCriterionSignature`),
        `expected_verdict` (`SemanticCriterionSignature`), `expected_control_ids` (`PolicyCheckRuleSelectionSignature`),
        or `expected_values` (`PolicyCheckParameterExtractionSignature`).
@@ -60,7 +70,9 @@ All 9 Policy Checker signatures are invoked through `run_signature()` in `src/po
 | Signature | Automatic (`snapshot` / trace) | Human-Curated | Meaning of Each `gold` Field |
 | --- | --- | --- | --- |
 | `PolicyDecompositionSignature` | — | `expected_rule_count` | Expected number of atomic normative rules extracted from `policy_text`. |
-| `RuleEvidenceAndParametersSignature` | `tools`, `live_schemas` | `expected_tools` | `tools`: allowed `server -> [tool]` map; `live_schemas`: MCP `inputSchema` map; `expected_tools`: `["<server>.<tool>"]` list. |
+| `PolicyParametersSignature` | `tools` | `expected_parameters` | `tools`: allowed `server -> [tool]` map; `expected_parameters`: list of atomic parameter names. |
+| `RuleToolSelectionSignature` | `tools` | `expected_tools` | `tools`: allowed `server -> [tool]` map; `expected_tools`: `["<server>.<tool>"]` list. |
+| `RuleEvidenceBindingsSignature` | `tools`, `live_schemas` | `expected_tools` | `tools`: allowed `server -> [tool]` map; `live_schemas`: MCP `inputSchema` map; `expected_tools`: `["<server>.<tool>"]` list. |
 | `EvidenceDiscoverySignature` | `mock_evidence` | — | `mock_evidence`: normalized evidence payload dict used to run `run_discovery_query()` offline. |
 | `EvidenceCompletenessSignature` | `evidence` | `gold_completeness_cases` | `evidence`: draft list; `gold_completeness_cases`: list of `{description, evidence, data, arguments, response, expected_complete}`. |
 | `RuleSelectionSignature` | — | `gold_selection_cases` | `gold_selection_cases`: list of `{description, mock_evidence, parameters?, expected_count, required_fields?}`. |
@@ -204,7 +216,9 @@ Each metric returns `ScoreWithFeedback(score in [0.0, 1.0], feedback)`:
 | Signature | Metric Function | Score Breakdown & Deterministic Checks |
 | --- | --- | --- |
 | `PolicyDecompositionSignature` | `score_decomposition` | `_rule()` validity (`0.40`) + unique IDs (`0.10`) + `expected_rule_count` match (`0.50`). |
-| `RuleEvidenceAndParametersSignature` | `score_evidence_and_parameters` | `_declarations()` (`0.40`) + `live_schemas` match (`0.40`) + `expected_tools` overlap (`0.20`). |
+| `PolicyParametersSignature` | `score_policy_parameters` | `ParameterDeclaration` validity (`0.50`) + `expected_parameters` overlap (`0.50`). |
+| `RuleToolSelectionSignature` | `score_rule_tool_selection` | Authorized pairs (`0.40`) + `expected_tools` F1 overlap (`0.60`). |
+| `RuleEvidenceBindingsSignature` | `score_rule_evidence_bindings` | Binding & RE2 validity (`0.40`) + `live_schemas` match (`0.40`) + `expected_tools` overlap (`0.20`). |
 | `EvidenceDiscoverySignature` | `score_discovery` | Valid `run_discovery_query()` results (`0.40`) + `done=True` (`0.30`) + non-truncated (`0.30`). |
 | `EvidenceCompletenessSignature` | `score_completeness` | `_final_evidence()` (`0.20`) + self `completeness_tests` (`0.40`) + `gold_completeness_cases` (`0.40`). |
 | `RuleSelectionSignature` | `score_selection` | Non-empty `selection` (`0.15`) + self `selection_tests` (`0.35`) + `gold_selection_cases` (`0.50`). |
@@ -218,3 +232,14 @@ Each metric returns `ScoreWithFeedback(score in [0.0, 1.0], feedback)`:
 - Verify `baseline` vs. `compiled` A/B score improves without inflating token usage or latency.
 - Inspect the generated JSON in `src/policy/compiled/` and confirm `demos` contains no untrusted third-party text.
 - Run `poetry run pytest tests/policy tests/client/test_policy.py` (including system/user separation tests).
+
+For a complete worked example with live MCP traces, `--mine-repairs` dataset curation, and `GEPA` A/B results, see
+[pocs/policy_demo/dspy-optimization-case-study.md](../../pocs/policy_demo/dspy-optimization-case-study.md).
+
+## 5. Future Work (Compiler-Guided Self-Repair & Trajectory Mining)
+
+1. **Static AST Compiler Introspection (`src/policy/expressions.py`)**: Validate JSONata AST function calls against
+   the live `jsonata-python` symbol table, enforce `allowed_roots` (`{evidence, parameters}` vs. `{data, arguments,
+   response}`), and surface exact token/position diagnostics.
+2. **Self-Supervised Repair Memory**: Persist verified `(failed attempt -> passing repair)` lessons automatically
+   across runs without human labels so models improve across consecutive rules without prior `GEPA` compilation.

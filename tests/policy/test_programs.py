@@ -13,9 +13,10 @@ from src.policy.discovery_module import EvidenceDiscoveryModule
 from src.policy.evidence_sample import EvidenceSample
 from src.policy.guided_selection_module import GuidedRuleSelectionModule
 from src.policy.invocation_context import InvocationContext
-from src.policy.llm_runner import PROGRAM_REGISTRY, run_signature
+from src.policy.llm_runner import PROGRAM_REGISTRY, PolicyChatAdapter, run_signature
 from src.policy.programs import PolicyProgramRegistry
 from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from src.policy.signatures.policy_parameters import PolicyParametersSignature
 from src.policy.signatures.semantic_criterion import SemanticCriterionSignature
 
 
@@ -116,3 +117,116 @@ def test_capture_snapshot_redacts_secrets_and_eval_metrics_score(tmp_path: Path)
     ).with_inputs("condition", "subject_ref", "subject")
     res = METRIC_REGISTRY["SemanticCriterionSignature"](gold, dspy.Prediction(subject_ref_result="wrong", verdict=True))
     assert res.score == 0.0 and "Correlation token mismatch" in res.feedback
+
+
+def test_policy_chat_adapter_tolerates_marker_spacing() -> None:
+    """PolicyChatAdapter normalizes missing whitespace inside ``[[ ## completed ##]]`` markers."""
+    raw = (
+        "[[ ## parameters ## ]]\n"
+        '{"repo": {"description": "Repo", "value_schema": {"type": "string"}}}\n'
+        "[[ ## completed ##]]"
+    )
+    parsed = PolicyChatAdapter().parse(PolicyParametersSignature, raw)
+    assert parsed["parameters"]["repo"]["description"] == "Repo"
+
+
+def test_jsonata_signatures_embed_jsonata_reference() -> None:
+    """Discovery, completeness, and selection signatures include the JSONata quick reference."""
+    from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
+    from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
+    from src.policy.signatures.rule_selection import RuleSelectionSignature
+
+    for sig in (EvidenceDiscoverySignature, EvidenceCompletenessSignature, RuleSelectionSignature):
+        prompt = PolicyChatAdapter().format(sig, [], dict.fromkeys(sig.input_fields, ""))[0]["content"]
+        assert "JSONata Quick Reference" in prompt and "$append([], expr)" in prompt
+
+
+def test_mine_repairs_from_trace_produces_verified_dataset_and_filters_gold_source(tmp_path: Path) -> None:
+    """Self-repaired (failed -> passed) stage calls mine into silver datasets scored by METRIC_REGISTRY."""
+    from evals.policy.mine_repairs import mine_repairs_directory
+    from evals.policy.optimize import load_dataset
+    from src.policy.signatures.rule_criterion import RuleCriterionSignature
+
+    trace_dir = tmp_path / "traces" / "inv-1"
+    trace_dir.mkdir(parents=True)
+    snap_dir = tmp_path / "snaps" / "inv-1"
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "ctrl-1.json").write_text(
+        json.dumps({"invocation_id": "inv-1", "control_id": "ctrl-1", "evidence": {}, "parameters": {}}),
+        encoding="utf-8",
+    )
+    crit_inputs = {
+        "rule": {"id": "ctrl-1", "description": "Check approvals"},
+        "parameters": {},
+        "selection": "evidence.mrs.items",
+        "selection_tests": [],
+        "feedback": "",
+    }
+    good_tests = [
+        {
+            "description": "ok",
+            "subject": {"id": "1", "descriptive_id": "MR 1", "approvals": 1},
+            "expected_state": "COMPLIANT",
+        },
+        {
+            "description": "fail",
+            "subject": {"id": "2", "descriptive_id": "MR 2", "approvals": 0},
+            "expected_state": "NON_COMPLIANT",
+        },
+    ]
+    bad_response: dict[str, Any] = {
+        "criterion": {"mode": "deterministic", "expression": "bad("},
+        "criterion_tests": [],
+    }
+    good_response: dict[str, Any] = {
+        "criterion": {
+            "mode": "deterministic",
+            "expression": "subject.approvals >= 1",
+            "violation_message": "Need approval",
+        },
+        "criterion_tests": good_tests,
+    }
+    trace_payload = {
+        "invocation_id": "inv-1",
+        "stages": [
+            {
+                "name": "criterion_authoring",
+                "input": {"control_id": "ctrl-1"},
+                "llm_calls": [
+                    {
+                        "call_id": "c1",
+                        "signature": "RuleCriterionSignature",
+                        "inputs": crit_inputs,
+                        "response": bad_response,
+                        "validation": {"passed": False, "error_code": "SYNTHETIC_TEST_FAILED", "detail": "CEL error"},
+                    },
+                    {
+                        "call_id": "c2",
+                        "signature": "RuleCriterionSignature",
+                        "inputs": {**crit_inputs, "feedback": "CEL error"},
+                        "response": good_response,
+                        "validation": {"passed": True},
+                    },
+                ],
+            },
+            {"name": "construction_result", "errors": []},
+        ],
+    }
+    (trace_dir / "trace.json").write_text(json.dumps(trace_payload), encoding="utf-8")
+
+    out_dir = tmp_path / "mined"
+    counts = mine_repairs_directory(tmp_path / "traces", out_dir, tmp_path / "snaps")
+    assert counts == {"RuleCriterionSignature": 1}
+
+    assert (
+        load_dataset(out_dir / "RuleCriterionSignature.jsonl", "RuleCriterionSignature", gold_source="human_curated")
+        == []
+    )
+    examples = load_dataset(
+        out_dir / "RuleCriterionSignature.jsonl", "RuleCriterionSignature", gold_source="self_repair_verified"
+    )
+    assert len(examples) == 1
+    assert examples[0].inputs().toDict()["feedback"] == ""
+    metric = METRIC_REGISTRY[RuleCriterionSignature.__name__]
+    assert metric(examples[0], dspy.Prediction(**bad_response)).score < 1.0
+    assert metric(examples[0], dspy.Prediction(**good_response)).score == 1.0

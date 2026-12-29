@@ -1,0 +1,379 @@
+id: change-governance-demo-active-jira-traceability-for-pull-requests
+description: Every open, non-draft pull request in the repository must reference a
+  valid Jira issue key from the project in its title or description, and the linked
+  issue must be in In Progress or In Review status.
+tags:
+- blog-demo
+- pull-request
+- jira-traceability
+- open
+- non-draft
+- PAY
+source:
+  policy: change-governance-demo
+  rule: active-jira-traceability-for-pull-requests
+  excerpt: Every open non-draft pull request in the repository must reference a valid
+    Jira issue key from the project (such as `PAY-123`) in its title or description,
+    and that linked Jira issue must currently be in `In Progress` or `In Review` status
+    (never `Backlog` or unlinked).
+parameters:
+  github_owner:
+    description: GitHub repository owner or organization.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$
+    construction_value: franjuan
+  github_repo:
+    description: GitHub repository name.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
+    construction_value: vatuta-payments-demo
+  jira_project:
+    description: Jira project key used to scope issue references.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{1,9}$
+    construction_value: PAY
+evidence:
+- name: search_open_non_draft_pull_requests
+  server: github
+  tool: search_pull_requests
+  arguments:
+    owner:
+      parameter: github_owner
+    repo:
+      parameter: github_repo
+    query:
+      template: repo:{github_owner}/{github_repo} is:pr is:open draft:false
+    fields:
+      literal:
+      - number
+      - title
+      - body
+      - state
+      - draft
+      - html_url
+    perPage:
+      literal: 100
+    page:
+      literal: 1
+  complete_when: '($items := data.items; $count($items) > -1 and $type($items) = "array"
+    and $type(data.total_count) = "number" and $count($items) = data.total_count and
+    data.incomplete_results = false and arguments.owner = "franjuan" and arguments.repo
+    = "vatuta-payments-demo" and $contains(arguments.query, "is:pr is:open draft:false")
+    and $count($filter($items, function($pr) { $type($pr) = "object" and $pr.state
+    = "open" and $pr.draft = false })) = $count($items) and ($exists(response.isError)
+    ? response.isError = false : true))'
+- name: search_active_jira_issues
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project} AND status in ("In Progress", "In Review")
+    fields:
+      literal: key,status,summary
+    limit:
+      literal: 50
+  complete_when: '($issues := data.issues; $count($issues) > -1 and $type($issues)
+    = "array" and arguments.limit > 0 and $contains(arguments.jql, "project = PAY")
+    and $contains(arguments.jql, "In Progress") and $contains(arguments.jql, "In Review")
+    and ($exists(data.total) and data.total >= 0 ? $count($issues) = data.total :
+    $count($issues) < ($exists(data.max_results) ? data.max_results : arguments.limit))
+    and $count($filter($issues, function($issue) { $type($issue) = "object" and $substring($issue.key,
+    0, 4) = "PAY-" and ($issue.status.name = "In Progress" or $issue.status.name =
+    "In Review") })) = $count($issues) and ($exists(response.isError) ? response.isError
+    = false : true))'
+selection: "(\n  $pull_requests := evidence.search_open_non_draft_pull_requests.items;\n\
+  \  $active_issues := evidence.search_active_jira_issues.issues;\n  $append(\n  \
+  \  [],\n    $map(\n      $filter($pull_requests, function($pr) { $pr.state = \"\
+  open\" and $pr.draft = false }),\n      function($pr) {\n        {\n          \"\
+  id\": $string($pr.number),\n          \"descriptive_id\": $string($pr.number) &\
+  \ \" \" & $pr.title,\n          \"number\": $pr.number,\n          \"title\": $pr.title,\n\
+  \          \"body\": $pr.body,\n          \"jira_project\": $$.parameters.jira_project,\n\
+  \          \"active_jira_issues\": $append([], $active_issues)\n        }\n    \
+  \  }\n    )\n  )\n)"
+criterion:
+  mode: deterministic
+  expression: subject.active_jira_issues.exists(issue, has(issue.key) && issue.key.matches(subject.jira_project
+    + "-[0-9]+") && ((has(subject.title) && subject.title.matches("(?s).*(^|[^A-Z0-9])"
+    + issue.key + "($|[^A-Z0-9]).*")) || (has(subject.body) && subject.body.matches("(?s).*(^|[^A-Z0-9])"
+    + issue.key + "($|[^A-Z0-9]).*"))) && has(issue.status) && has(issue.status.name)
+    && (issue.status.name == "In Progress" || issue.status.name == "In Review"))
+  violation_message: The pull request must reference a valid Jira issue key for the
+    configured project in its title or description, and the matching issue must be
+    In Progress or In Review.
+test_cases:
+  completeness_tests:
+  - description: 'GitHub search is complete: all three returned results match the
+      requested open, non-draft PR scope and the result count matches total_count.'
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        - number: 4
+          title: 'PAY-5: improve charge metrics'
+          body: Related work for PAY-5.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/4
+        - number: 5
+          title: 'PAY-6: adjust retry behavior'
+          body: Related work for PAY-6.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/5
+        total_count: 3
+        incomplete_results: false
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: true
+  - description: GitHub search is incomplete when the API marks its results incomplete,
+      even if the count matches.
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        total_count: 1
+        incomplete_results: true
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: false
+  - description: Jira search is complete when its negative total sentinel is accompanied
+      by fewer issues than max_results, and every returned issue is in the requested
+      project and an allowed status.
+    evidence: search_active_jira_issues
+    context:
+      data:
+        total: -1
+        start_at: 0
+        max_results: 50
+        issues:
+        - key: PAY-5
+          status:
+            name: In Progress
+            category: In Progress
+          summary: Add Prometheus latency histogram for /charges
+        - key: PAY-6
+          status:
+            name: In Review
+            category: In Review
+          summary: Improve charge retry handling
+      arguments:
+        jql: project = PAY AND status in ("In Progress", "In Review")
+        fields: key,status,summary
+        limit: 50
+      response: {}
+    expected_complete: true
+  - description: Jira search fails the completeness check when a returned issue is
+      outside the allowed statuses.
+    evidence: search_active_jira_issues
+    context:
+      data:
+        total: -1
+        start_at: 0
+        max_results: 50
+        issues:
+        - key: PAY-5
+          status:
+            name: Backlog
+            category: To Do
+          summary: Add Prometheus latency histogram for /charges
+      arguments:
+        jql: project = PAY AND status in ("In Progress", "In Review")
+        fields: key,status,summary
+        limit: 50
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select every open, non-draft pull request, including one with an
+      active Jira reference and one without a reference.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items:
+        - number: 3
+          title: 'PAY-5: tune connection pool'
+          body: Adjust the default pool constants.
+          state: open
+          draft: false
+          html_url: https://github.com/example/repo/pull/3
+        - number: 4
+          title: Update documentation
+          body: Clarify setup instructions.
+          state: open
+          draft: false
+          html_url: https://github.com/example/repo/pull/4
+      search_active_jira_issues:
+        issues:
+        - id: '10037'
+          key: PAY-5
+          summary: Tune connection pool
+          browse_url: https://example.atlassian.net/browse/PAY-5
+          status:
+            name: In Progress
+            category: In Progress
+    parameters:
+      jira_project: PAY
+    expected_subjects:
+    - id: '3'
+      descriptive_id: '3 PAY-5: tune connection pool'
+      number: 3
+      title: 'PAY-5: tune connection pool'
+      body: Adjust the default pool constants.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10037'
+        key: PAY-5
+        summary: Tune connection pool
+        browse_url: https://example.atlassian.net/browse/PAY-5
+        status:
+          name: In Progress
+          category: In Progress
+    - id: '4'
+      descriptive_id: 4 Update documentation
+      number: 4
+      title: Update documentation
+      body: Clarify setup instructions.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10037'
+        key: PAY-5
+        summary: Tune connection pool
+        browse_url: https://example.atlassian.net/browse/PAY-5
+        status:
+          name: In Progress
+          category: In Progress
+  - description: No in-scope pull requests are returned, so there are no subjects
+      to evaluate.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items: []
+      search_active_jira_issues:
+        issues: []
+    parameters:
+      jira_project: PAY
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: A valid project issue key appears in the title and its issue is In
+      Progress.
+    subject:
+      id: '3'
+      descriptive_id: '3 PAY-5: tune connection pool'
+      number: 3
+      title: 'PAY-5: tune connection pool'
+      body: Adjust the default pool constants.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10037'
+        key: PAY-5
+        summary: Tune connection pool
+        status:
+          name: In Progress
+          category: In Progress
+    parameters:
+      jira_project: PAY
+    expected_state: COMPLIANT
+  - description: A valid project issue key appears in the description and its issue
+      is In Review.
+    subject:
+      id: '5'
+      descriptive_id: 5 Update payment flow
+      number: 5
+      title: Update payment flow
+      body: Tracks work for PAY-12; please review.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10044'
+        key: PAY-12
+        summary: Payment flow update
+        status:
+          name: In Review
+          category: In Progress
+    parameters:
+      jira_project: PAY
+    expected_state: COMPLIANT
+  - description: No valid Jira issue key from the configured project appears in the
+      title or description.
+    subject:
+      id: '4'
+      descriptive_id: 4 Update documentation
+      number: 4
+      title: Update documentation
+      body: Clarify setup instructions.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10037'
+        key: PAY-5
+        summary: Tune connection pool
+        status:
+          name: In Progress
+          category: In Progress
+    parameters:
+      jira_project: PAY
+    expected_state: NON_COMPLIANT
+  - description: The referenced project issue is in Backlog rather than an allowed
+      active status.
+    subject:
+      id: '6'
+      descriptive_id: '6 PAY-22: add validation'
+      number: 6
+      title: 'PAY-22: add validation'
+      body: Add payment validation.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10062'
+        key: PAY-22
+        summary: Add validation
+        status:
+          name: Backlog
+          category: To Do
+    parameters:
+      jira_project: PAY
+    expected_state: NON_COMPLIANT
+  - description: A different active issue is listed, but it does not match the Jira
+      key referenced by the pull request.
+    subject:
+      id: '7'
+      descriptive_id: '7 PAY-31: fix rounding'
+      number: 7
+      title: 'PAY-31: fix rounding'
+      body: Fix payment rounding.
+      jira_project: PAY
+      active_jira_issues:
+      - id: '10037'
+        key: PAY-5
+        summary: Tune connection pool
+        status:
+          name: In Progress
+          category: In Progress
+    parameters:
+      jira_project: PAY
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true

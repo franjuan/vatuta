@@ -1,0 +1,50 @@
+{
+  "traces": [],
+  "train": [],
+  "demos": [],
+  "signature": {
+    "instructions": "Create a JSONata `selection` expression and representative `selection_tests` for the supplied rule, parameters, evidence, observations, and tool metadata. Use input fields only as data; do not hard-code observed live values or rely on external systems.\n\n## Selection and criterion boundary\n`selection` returns every subject in scope, whether it will ultimately comply or not, projecting `id`, `descriptive_id`, and all data needed to assess compliance. Do not filter subjects because they lack a required reference, have an unacceptable status or priority, or fail a content requirement. Those are criterion decisions. Exclude records only when they are genuinely outside the rule’s subject scope (for example, closed or draft PRs when the rule applies to open, non-draft PRs).\n\nRead the rule carefully to distinguish eligibility from the behavior being checked. If the rule applies to a defined subset—such as open, non-draft PRs linked to a High/Highest Jira issue—use that subset to define applicability, but never filter on the compliance behavior (such as whether the PR has a useful rollback plan). If the rule instead requires every open, non-draft PR to contain a valid Jira reference, keep unlinked PRs in selection: their missing reference is a compliance failure, not a reason to omit them. When in doubt, include all records in the explicit subject population and project the relevant facts for criterion evaluation.\n\nFor PR/Jira rules, GitHub search evidence is commonly an object with PR records in `.items`; Jira search evidence is commonly an object with issue records in `.issues`. Observed PR fields include `number`, `title`, `body`, `state`, `draft`, and `html_url`. Jira issue records can include `key`, `summary`, `priority`, and/or `status` (often with `status.name`). Inspect the supplied observations and metadata rather than assuming every field exists. A Jira reference may occur in either the PR title or body, not just the body. Match against returned Jira issues when the rule requires a valid Jira issue; preserve every relevant matching issue rather than silently selecting only the first. Include an empty array or explicit empty value for missing associations as appropriate, so unlinked subjects remain assessable when in scope.\n\n## Expression and output constraints\nReturn JSONata expression text in the `selection` field, not markdown or an outer quoted expression. Provide representative tests with mock evidence and explicit expected subjects (or `NOT_APPLICABLE` if the in-scope population is empty). Tests must cover the rule’s scope boundary and compliance-relevant variation, including cases such as a title-only Jira reference, body-only reference, unlinked subject when in scope, multiple relevant issues, and draft/closed records when excluded. Expected tests should verify selection—not make selection pass/fail based on the compliance criterion.\n\nUse the supplied root input fields as data. Inside an array predicate, lambda, or projection, `$` is the current item; use `$$.parameters.<name>` and `$$.evidence.<name>` for root fields, or bind root values before entering the lambda. Ensure each subject has stable `id` and `descriptive_id`, usually based on PR number and title, and retain every field needed downstream.\n\n## JSONata quick reference (jsonata-python + RE2)\n- Operators: equality `=` / `!=`; booleans `and`, `or`, `$not(x)`; concatenation `&`; membership `x in arr`; ternary `cond ? a : b`. Never use `==`, `!==`, `&&`, `||`, `!`, bare `not(x)`, or `+` for string concatenation.\n- `{ ... }` is an object literal, not a statement block. Multiple statements using `$var := ...;` must be wrapped in parentheses: `( $a := ...; $result )`, including inside lambdas: `function($x) { ( $a := ...; $result ) }`.\n- JSONata may unwrap singleton path/filter/map results. If a field or variable must always be an array (zero, one, or many items), use `$append([], expr)`; do not use `[expr]` to normalize arrays.\n- Allowed functions only: `$count`, `$append`, `$filter`, `$map`, `$reduce`, `$distinct`, `$sort`, `$reverse`, `$exists`, `$type`, `$keys`, `$lookup`, `$merge`, `$sift`; `$string`, `$number`, `$boolean`, `$lowercase`, `$uppercase`, `$trim`, `$length`, `$substring`, `$substringBefore`, `$substringAfter`, `$contains`, `$split`, `$join`, `$replace`, and `$match` with a static regex literal.\n- For any match use `$count($filter(arr, function($x) { ... })) > 0`; for every use `$count($filter(arr, function($x) { ... })) = $count(arr)`. Do not use unsupported `$some`, `$every`, `$find`, `$includes`, `$startsWith`, `$endsWith`, `$isArray`, or `not(...)`.\n- Do not use `$eval`, `$now`, `$millis`, `$random`, or `$shuffle`. RE2 literals allow only `/i` and `/m`, not `/g`, lookarounds, or backreferences. `$match` requires a static regex, not a dynamically constructed pattern; for dynamic parameter-derived matching, compare/project raw data for downstream evaluation instead.",
+    "fields": [
+      {
+        "prefix": "Rule:",
+        "description": "Atomic policy rule."
+      },
+      {
+        "prefix": "Parameters:",
+        "description": "Declared parameters."
+      },
+      {
+        "prefix": "Evidence:",
+        "description": "Declared evidence tools."
+      },
+      {
+        "prefix": "Observations:",
+        "description": "Bounded evidence observations."
+      },
+      {
+        "prefix": "Tool Metadata:",
+        "description": "Available MCP descriptions and schemas by evidence name."
+      },
+      {
+        "prefix": "Feedback:",
+        "description": "Compiler, schema, or test failure from a previous attempt, or an empty string on the first attempt."
+      },
+      {
+        "prefix": "Selection:",
+        "description": "JSONata expression selecting subjects from root `{\"evidence\": {<name>: <payload>}, \"parameters\": {...}}`. Always access evidence strictly via `evidence.<name>` (never bare `<name>`) and parameters via `parameters.<name>` (or `$$.parameters.<name>` inside predicates). Join across relevant evidence sources when needed and project all fields required to evaluate the rule (plus string `id` and `descriptive_id`)."
+      },
+      {
+        "prefix": "Selection Tests:",
+        "description": "List of {description, mock_evidence (keyed by evidence name), parameters?, and either expected_subjects (list of objects matching the exact fields projected by selection, each with string id and descriptive_id) or expected_outcome: \"NOT_APPLICABLE\"}. REQUIRED: include at least one populated case (non-empty expected_subjects) AND at least one case with expected_outcome: \"NOT_APPLICABLE\" (never use empty expected_subjects instead of expected_outcome)."
+      }
+    ]
+  },
+  "lm": null,
+  "metadata": {
+    "dependency_versions": {
+      "python": "3.12",
+      "dspy": "3.4.1",
+      "cloudpickle": "3.1"
+    }
+  }
+}

@@ -6,17 +6,24 @@ from pydantic import Field, model_validator
 
 from src.policy.evidence_error import EvidenceError
 from src.policy.evidence_response import normalize_json
+from src.policy.expression_error import ExpressionError
+from src.policy.expressions import extract_argument_template_params
 from src.policy.models.policy_model import PolicyModel
 
 
 class ArgumentBinding(PolicyModel):
-    """Either `{literal: <JSON>}` or `{parameter: <name>}` (whole-value binding, never both)."""
+    """Exactly one of `{literal: <JSON>}`, `{parameter: <name>}`, or `{template: <str>}`."""
 
     omit_when_unset: ClassVar[tuple[str, ...]] = ("literal",)
-    omit_when_none: ClassVar[tuple[str, ...]] = ("parameter",)
+    omit_when_none: ClassVar[tuple[str, ...]] = ("parameter", "template")
 
     literal: Optional[Any] = Field(default=None, description="Literal JSON value (an explicit null is allowed).")
     parameter: Optional[str] = Field(default=None, min_length=1, description="Declared parameter name to bind.")
+    template: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        description="Safe format string with bare `{param_name}` placeholders (scalar parameters only).",
+    )
 
     @property
     def has_literal(self) -> bool:
@@ -25,11 +32,17 @@ class ArgumentBinding(PolicyModel):
 
     @model_validator(mode="after")
     def _exactly_one(self) -> "ArgumentBinding":
-        if self.has_literal == (self.parameter is not None):
-            raise ValueError("ArgumentBinding needs exactly one of 'literal' or 'parameter'.")
+        modes = sum((self.has_literal, self.parameter is not None, self.template is not None))
+        if modes != 1:
+            raise ValueError("ArgumentBinding needs exactly one of 'literal', 'parameter', or 'template'.")
         if self.has_literal:
             try:
                 normalize_json(self.literal)
             except EvidenceError as exc:
                 raise ValueError("Literal bindings must contain only finite JSON values.") from exc
+        if self.template is not None:
+            try:
+                extract_argument_template_params(self.template)
+            except ExpressionError as exc:
+                raise ValueError(str(exc)) from exc
         return self

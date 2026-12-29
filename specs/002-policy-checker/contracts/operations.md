@@ -73,37 +73,36 @@ trials. Returns controls only when all rules succeed (`controls: []` on any fail
 
 1. **Step 0 (Pre-flight & Local Tool Catalog)**:
    - Validate non-empty `policy_text`; resolve `policy_id` and `trial_attempts`.
-   - Build the tool catalog from local `policy.evidence_tools` without connecting to MCP in Step 0 or Phase A.
+   - Build the tool catalog from local `policy.evidence_tools` without connecting to MCP.
 2. **Step 1 (Policy Decomposition — `PolicyDecompositionSignature`)**:
    - Split `policy_text` into atomic normative rules whenever obligations can fail independently or represent separate
      violations.
    - If zero rules are found, fail with `NO_NORMATIVE_RULES` (`stage: "decomposition"`).
    - Assign deterministic slug `id`: `f"{policy_id}-{rule_id}"` (or `rule_id` if already prefixed, deduplicated).
-3. **Step 2, Phase A (All-Rules Parameter & Evidence Sweep — Step 2.1 across `r_1..r_N`)**:
-   - Run `RuleEvidenceAndParametersSignature` sequentially across all rules with `SharedParameterCatalog`.
-   - Declare minimum necessary parameters (`parameters: {}` allowed).
-   - Two rules share a parameter name only when `value_schema`, `construction_value`, and `default` match. Shared
-     declarations are immutable during Phase B and retries.
-   - When `trial_attempts > 0`, if a required parameter lacks both `default` and `construction_value`, collect and
-     return **all** `MISSING_CONSTRUCTION_CONTEXT` errors across all rules at once before starting any MCP server.
-4. **Step 2, Phase B (Per-Rule Deep Construction `r_1..r_N` with Fail-Fast)**:
-   - **Step 2.2 (JSONata Exploration, when `trial_attempts > 0`)**: Connect to MCP, validate live `inputSchema`, fetch
-     evidence once in memory (cached by `(server, tool, resolved_arguments)`), and run up to
-     `policy.discovery_max_queries` (`5`) JSONata queries over `{"evidence", "parameters"}`, truncating each output to
-     `policy.discovery_max_output_bytes` (`4096` bytes + `[TRUNCATED]`). Return query errors/missing within budget; stop
-     early on `done=True`.
-   - **Step 2.3 (Completeness and Selection)** — Generate each evidence declaration's `complete_when`, optional
-     trace paths, and `test_cases.completeness_tests` alongside `selection` and `selection_tests`. Run both test
-     groups even when `trial_attempts=0`. Check completeness before running live selection. Include a populated
-     and a `NOT_APPLICABLE` selection case. Normalize `{...}` to `[{...}]`, require non-whitespace
-     `id`/`descriptive_id`, reject `DUPLICATE_SUBJECT_ID`, and resolve test inputs in this order:
-     `test_case.parameters`, `default`, `construction_value`.
-   - **Step 2.4 (Criterion & `criterion_tests`)**: Build `criterion` (`deterministic` CEL or justified `llm`) and
-     `test_cases.criterion_tests` (at least 1 `COMPLIANT` and 1 `NON_COMPLIANT` case). Run `criterion_tests`
-     (mandatory, via CEL or LLM with `{{parameters.<name>}}` substitution) + live criterion (`trial_attempts > 0`).
-   - **Step 2.5 (Full-Context Retry & Fail-Fast)**: If `trial_attempts > 1` and Steps 2.2–2.4 fail, retry from Step 2.1
-     carrying full stage context and errors while reusing cached in-memory MCP evidence. Abort immediately (Fail-Fast)
-     when any rule exhausts its attempts.
+3. **Step 2 (Preliminary Policy Parameters — `PolicyParametersSignature`)**:
+   - Run once over `policy_text`, `construction_context`, and `tools` to propose a seed catalog of atomic control
+     parameters (never templates; restrictive RE2 `pattern` regex on string identifiers). Extra candidates are allowed.
+4. **Step 3 (Per-Rule Isolated Pipeline `r_1..r_N` with Fail-Fast)**:
+   - **Step 3.1 (Tool Selection — `RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for `r_i`.
+   - **Selective Schema Lookup (`trial_attempts > 0`)**: Connect lazily to only the servers selected in 3.1 and
+     cache/return live `list_tools()` metadata solely for those tools (`{}` when `trial_attempts == 0`).
+   - **Step 3.2 (Evidence Bindings — `RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` using
+     `literal`, `parameter`, or safe `{param}` `template` bindings against the live `inputSchema`. Declare atomic
+     `new_parameters` only when the catalog lacks a needed parameter; stage additions locally until `r_i` succeeds,
+     then commit to the working catalog. Two rules share a name only when `value_schema`, `construction_value`, and
+     `default` match.
+   - **Step 3.3 (Evidence Retrieval, Discovery & Authoring)**:
+     - When `trial_attempts > 0`, verify required parameters referenced by `evidence` have `default` or
+       `construction_value` (reporting `MISSING_CONSTRUCTION_CONTEXT` without calling `call_tool`).
+     - Fetch evidence once in memory (cached by `(server, tool, resolved_arguments)`), run up to
+       `policy.discovery_max_queries` (`5`) JSONata queries over `{"evidence", "parameters"}`, author
+       `complete_when`, trace paths, `selection`, `criterion`, and mandatory synthetic tests, and run live trials.
+   - **Step 3.4 (Full-Context Retry & Fail-Fast)**: If `trial_attempts > 1` and Step 3 fails, discard tentative
+     additions and retry the rule from Step 3.1 carrying feedback and cached `tool_metadata` / evidence responses.
+     Abort creation (`controls: []`) when any rule exhausts its attempts.
+5. **Step 4 (Deterministic Pruning)**:
+   - Remove from each `ControlDefinition.parameters` (and embedded `test_cases.*.parameters`) any parameter not
+     referenced in that control's `evidence`, `selection`, or `criterion`. Unused preliminary parameters disappear.
 
    - Synthetic failures share the per-rule attempt budget with live failures. With `trial_attempts=0`, run the
      mandatory synthetic tests once and skip live MCP. With `trial_attempts=1`, run one attempt without a retry.

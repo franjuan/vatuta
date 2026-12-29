@@ -42,42 +42,30 @@ prompt-driven `vatuta policy check "<prompt>"` pipeline.
     `parameters`, including error/inapplicable results under both filters. Trace-only attribution is insufficient.
   - Remove `policy_parameters` as a service/MCP operation.
 - **Step-by-Step Creation LLM Flow & Embedded Unit Tests**:
-  - **Step 0 (Pre-flight & Tool Catalog)** — Use exact tool names from local `policy.evidence_tools`. Phase A
-    runs locally. When trials are enabled, Phase B discovers and validates live `inputSchema` before evidence calls.
+  - **Step 0 (Pre-flight & Tool Catalog)**: Use exact tool names from local `policy.evidence_tools`.
   - **Step 1 (Policy Decomposition)**: Decompose `policy_text` into atomic normative rules (failing with
-    `NO_NORMATIVE_RULES` when zero normative rules are extracted). Split conditions into separate rules whenever they
-    can fail independently and a user wants to know which condition failed, or whenever the policy author would consider
-    them distinct violations. Assign each control a deterministic kebab-case `id` (`f"{policy_id}-{rule_id}"`, or
-    `rule_id` if already prefixed with `f"{policy_id}-"`).
-  - **Step 2, Phase A (All-Rules Step 2.1 Sweep & `SharedParameterCatalog`)**: Run Step 2.1 across all rules first,
-    passing the cumulative `SharedParameterCatalog`. Two parameters share a name only when `value_schema`,
-    `construction_value`, and `default` match; otherwise the constructor adapts to the catalog or uses a distinct name.
-    Declarations already referenced by other rules remain immutable through later stages and retries. Keep candidate
-    additions local until validated and discard failed-attempt changes; never invalidate another rule's declaration.
-    When `trial_attempts == 0`, `construction_value` is optional. When `trial_attempts > 0`, aggregate and return all
-    `MISSING_CONSTRUCTION_CONTEXT` errors and affected `control_id`s across all rules at once before calling any MCP
-    server.
-  - **Step 2, Phase B (Per-Rule Steps 2.2–2.5 with Fail-Fast)**:
-    1. **Scalable Source Exploration (Step 2.2, when `trial_attempts > 0`)**: Fetch declared evidence once in memory
-       (cached per rule by `(server, tool, resolved_arguments)`) and allow up to `policy.discovery_max_queries`
-       (default `5`) exploratory JSONata queries over `{"evidence": ..., "parameters": ...}`, truncating outputs to
-       `policy.discovery_max_output_bytes` (default `4096` bytes, including `[TRUNCATED]`), returning errors or `missing`
-       outcomes as observations, and closing the loop early when `done=True`.
-    2. **Selection & `selection_tests` (Step 2.3)**: Can declare additional parameters; generates `selection` and
-       `selection_tests` (normalizing single-object JSONata output to `[obj]`, requiring non-whitespace
-       `id`/`descriptive_id`, rejecting duplicate subject `id`s with `DUPLICATE_SUBJECT_ID`, and resolving test
-       parameters with `1. test_case.parameters` -> `2. default` -> `3. construction_value` priority); validates against
-       `selection_tests` and live evidence when trials are enabled. Generate `complete_when`, optional trace
-       paths, and embedded completeness cases per declaration. Check completeness before live selection.
-    3. **Criterion & `criterion_tests` (Step 2.4)**: Can declare additional parameters; generates `criterion` and
-       `criterion_tests`; validates against `criterion_tests` (mandatory, using CEL for `deterministic` and singleton
-       `SemanticCriterionSignature` LLM calls with `{{parameters.<name>}}` template substitution in `condition` for
-       `mode: llm`) and live trial subjects (when `trial_attempts > 0`).
-    4. **Full-Context Retry & Fail-Fast (Step 2.5)**: When `trial_attempts > 1` and a rule fails in Steps 2.2–2.4,
-       re-executes from Step 2.1 carrying the full accumulated context and errors from all prior stages, reusing cached
-       in-memory MCP evidence whenever `evidence` bindings are unchanged. If any rule fails definitively after its
-       attempts, Phase B aborts immediately (**Fail-Fast**). Persist `test_cases` inside `ControlDefinition`.
-       Offline GEPA prompt compilation is governed by [ADR-020](adr-020-dspy-prompt-optimization.md).
+    `NO_NORMATIVE_RULES` when zero normative rules are extracted). Assign each control a deterministic kebab-case `id`
+    (`f"{policy_id}-{rule_id}"`, or `rule_id` if already prefixed with `f"{policy_id}-"`).
+  - **Step 2 (Preliminary Policy Parameters)**: Run `PolicyParametersSignature` once to propose a seed catalog of
+    atomic parameters (never templates; restrictive RE2 `pattern` regex on string identifiers). Extra unused candidates
+    are allowed and pruned deterministically in Step 4.
+  - **Step 3 (Per-Rule Construction with Fail-Fast)**:
+    1. **Tool Selection (`RuleToolSelectionSignature`)**: Choose authorized `(server, tool)` pairs for the rule. When
+       `trial_attempts > 0`, connect lazily to only those servers and fetch/cache `list_tools()` metadata solely for
+       the selected tools.
+    2. **Evidence Bindings (`RuleEvidenceBindingsSignature`)**: Build `evidence[].arguments` using `literal`,
+       `parameter`, or safe `{param}` `template` bindings against the live `inputSchema`. Interpolated string
+       parameters require a restrictive, non-wildcard RE2 `pattern` (or `enum` / `const`). Optional atomic
+       `new_parameters` are staged locally and committed to the working catalog only when the rule succeeds.
+    3. **Evidence Retrieval, Exploration & Authoring**: Verify required trial values before calling `call_tool`, fetch
+       cached evidence once in memory, run bounded exploratory JSONata queries (`policy.discovery_max_queries`,
+       `policy.discovery_max_output_bytes`), author `complete_when`, trace paths, `selection`, `criterion`, and
+       mandatory embedded unit tests, and run live trials.
+    4. **Full-Context Retry & Fail-Fast**: When `trial_attempts > 1` and Step 3 fails, discard tentative additions and
+       retry the rule from Step 3.1 with feedback and cached metadata/evidence.
+  - **Step 4 (Deterministic Pruning)**: Remove from each `ControlDefinition.parameters` and `test_cases.*.parameters`
+    any parameter not referenced in `evidence`, `selection`, or `criterion`. Offline GEPA prompt compilation is governed
+    by [ADR-020](adr-020-dspy-prompt-optimization.md).
 - **Client-Side Local Controls, Filtering/Projection Tool, Guided 2-Step Check Flow, and Execution Semantics**:
   - The client stores and reads YAML control files in configurable `policy.controls_directory` (default
     `data/controls`, overridable via `--controls-dir`).

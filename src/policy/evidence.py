@@ -11,7 +11,8 @@ from src.policy.config import PolicyConfig
 from src.policy.evidence_error import EvidenceError
 from src.policy.evidence_response import extract_payload, normalize_json, serialize_response
 from src.policy.evidence_sample import EvidenceSample
-from src.policy.expressions import evaluate_completeness
+from src.policy.expression_error import ExpressionError
+from src.policy.expressions import evaluate_completeness, render_argument_template
 from src.policy.json_schema import check_schema, validation_error
 from src.policy.launch_safeguards import check_launch_safeguards
 from src.policy.mcp_failures import is_unavailable
@@ -90,6 +91,36 @@ class EvidenceCollector:
             self._cache[key] = await _fetch(server, declaration, arguments, self._metadata)
         return copy.deepcopy(self._cache[key])
 
+    async def inspect_tools(self, selections: list[tuple[str, str]]) -> dict[str, Any]:
+        """Connect lazily to selected servers and return cached live metadata for chosen tools."""
+        result: dict[str, Any] = {}
+        listed_servers: set[str] = set()
+        for server_name, tool_name in selections:
+            config = self._servers.get(server_name)
+            if config is None or tool_name not in self._config.evidence_tools.get(server_name, []):
+                raise EvidenceError("EVIDENCE_SERVER_NOT_ALLOWED", "Evidence server or tool is not authorized.")
+            check_launch_safeguards(config, tool_name)
+            key = (server_name, tool_name)
+            if key not in self._metadata and server_name not in listed_servers:
+                server = await self._connection(config)
+                try:
+                    tools = await server.list_tools()
+                except Exception as exc:
+                    if is_unavailable(exc):
+                        raise ServerUnavailableError(server_name, "Connection interrupted or timed out.") from exc
+                    raise EvidenceError("EVIDENCE_TOOL_ERROR", "Failed to list live MCP tools.") from exc
+                for tool in tools.tools:
+                    self._metadata[(server_name, tool.name)] = {
+                        "description": tool.description,
+                        "inputSchema": tool.inputSchema,
+                        "outputSchema": tool.outputSchema,
+                    }
+                listed_servers.add(server_name)
+            metadata = self._metadata.get(key)
+            if metadata is not None:
+                result.setdefault(server_name, {})[tool_name] = copy.deepcopy(metadata)
+        return result
+
     def known_metadata(self, drafts: list[EvidenceDraft]) -> dict[str, Any]:
         """Return live metadata already discovered for the selected server and tool pairs."""
         result: dict[str, Any] = {}
@@ -105,8 +136,13 @@ def _arguments(declaration: EvidenceDraft, parameters: dict[str, Any]) -> dict[s
     for name, binding in declaration.arguments.items():
         if binding.has_literal:
             arguments[name] = binding.literal
-        elif binding.parameter in parameters:
+        elif binding.parameter is not None and binding.parameter in parameters:
             arguments[name] = parameters[binding.parameter]
+        elif binding.template is not None:
+            try:
+                arguments[name] = render_argument_template(binding.template, parameters)
+            except ExpressionError as exc:
+                raise EvidenceError("EVIDENCE_INVALID_ARGUMENTS", str(exc)) from exc
     return cast(dict[str, Any], normalize_json(arguments))
 
 

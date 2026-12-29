@@ -1,0 +1,311 @@
+id: change-governance-demo-pr-trace-2
+description: The Jira issue linked from every open, non-draft pull request must currently
+  be in `In Progress` or `In Review` status.
+tags:
+- blog-demo
+- rule-1
+- pull-request
+- jira
+- issue-status
+- In Progress
+- In Review
+source:
+  policy: change-governance-demo
+  rule: pr-trace-2
+  excerpt: that linked Jira issue must currently be in `In Progress` or `In Review`
+    status (never `Backlog` or unlinked).
+parameters:
+  github_owner:
+    description: GitHub account or organization that owns the repository.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$
+    construction_value: franjuan
+  github_repo:
+    description: Name of the GitHub repository to check.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9._-]+$
+    construction_value: vatuta-payments-demo
+  jira_project:
+    description: Jira project key used to identify valid linked issues.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{0,9}$
+    construction_value: PAY
+evidence:
+- name: open_non_draft_pull_requests
+  server: github
+  tool: search_pull_requests
+  arguments:
+    query:
+      template: repo:{github_owner}/{github_repo} is:pr is:open draft:false
+    fields:
+      literal:
+      - number
+      - title
+      - body
+      - state
+      - draft
+      - html_url
+    perPage:
+      literal: 100
+    page:
+      literal: 1
+  complete_when: $type(data.items) = "array" and $type(data.total_count) = "number"
+    and data.total_count >= 0 and $count(data.items) = data.total_count and $type(data.incomplete_results)
+    = "boolean" and data.incomplete_results = false and $count(data.items[state !=
+    "open" or draft != false]) = 0 and $type(arguments.query) = "string" and $contains(arguments.query,
+    "is:pr is:open draft:false")
+  trace_safe_text_paths: []
+- name: jira_project_issues_and_statuses
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project}
+    fields:
+      literal: key,status
+    limit:
+      literal: 50
+    start_at:
+      literal: 0
+  complete_when: '$type(data.issues) = "array" and $type(data.total) = "number" and
+    (data.start_at = arguments.start_at) and (data.max_results = arguments.limit)
+    and ($type(data.total) = "number" and data.total >= 0 ? $count(data.issues) =
+    data.total : $count(data.issues) < arguments.limit) and $count(data.issues[key
+    = null or $type(key) != "string" or $type(status) != "object" or $type(status.name)
+    != "string"]) = 0 and $type(arguments.jql) = "string" and $contains(arguments.jql,
+    "project = ")'
+  trace_safe_text_paths: []
+selection: '($prs := $filter($$.evidence.open_non_draft_pull_requests.items, function($pr)
+  { $pr.state = "open" and $pr.draft = false }); $append([], $map($prs, function($pr)
+  { ($project_keys := $filter($append([], $match($string($pr.title) & " " & $string($pr.body),
+  /[A-Z][A-Z0-9]+-[0-9]+/)), function($m) { $substringBefore($m.match, "-") = $$.parameters.jira_project
+  }); $jira_key := $count($project_keys) > 0 ? $project_keys[0].match : ""; $jira_matches
+  := $filter($$.evidence.jira_project_issues_and_statuses.issues, function($j) { $j.key
+  = $jira_key }); {"id": "PR-" & $string($pr.number), "descriptive_id": $string($pr.title),
+  "number": $pr.number, "title": $pr.title, "body": $pr.body, "jira_key": $jira_key,
+  "jira_issue_found": $count($jira_matches) > 0, "jira_status": $count($jira_matches)
+  > 0 ? $jira_matches[0].status.name : ""} ) })))'
+criterion:
+  mode: deterministic
+  expression: subject.jira_issue_found && (subject.jira_status == "In Progress" ||
+    subject.jira_status == "In Review")
+  violation_message: Link this pull request to a Jira issue in the configured project
+    and ensure the issue is currently In Progress or In Review.
+test_cases:
+  completeness_tests:
+  - description: 'Complete GitHub search: all returned pull requests match the requested
+      open, non-draft scope, and the result count matches total_count.'
+    evidence: open_non_draft_pull_requests
+    context:
+      data:
+        incomplete_results: false
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        total_count: 1
+      arguments:
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: true
+  - description: 'Incomplete GitHub search: the returned page has fewer items than
+      total_count.'
+    evidence: open_non_draft_pull_requests
+    context:
+      data:
+        incomplete_results: false
+        items:
+        - number: 3
+          title: 'chore: tune default connection pool constants'
+          body: Quick adjustment to pool constants observed during local testing.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        total_count: 2
+      arguments:
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: false
+  - description: 'Complete Jira search: issue pagination metadata matches the request,
+      all issues include keys and status names, and the returned count matches total.'
+    evidence: jira_project_issues_and_statuses
+    context:
+      data:
+        total: 1
+        start_at: 0
+        max_results: 50
+        issues:
+        - id: '10037'
+          key: PAY-5
+          browse_url: https://juanfreecisco.atlassian.net/browse/PAY-5
+          status:
+            category: In Progress
+            color: yellow
+            name: In Progress
+      arguments:
+        jql: project = PAY
+        fields: key,status
+        limit: 50
+        start_at: 0
+      response: {}
+    expected_complete: true
+  - description: 'Incomplete Jira search: the returned issue count does not cover
+      the reported total.'
+    evidence: jira_project_issues_and_statuses
+    context:
+      data:
+        total: 2
+        start_at: 0
+        max_results: 50
+        issues:
+        - id: '10037'
+          key: PAY-5
+          browse_url: https://juanfreecisco.atlassian.net/browse/PAY-5
+          status:
+            category: In Progress
+            color: yellow
+            name: In Progress
+      arguments:
+        jql: project = PAY
+        fields: key,status
+        limit: 50
+        start_at: 0
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select every open, non-draft pull request, including linked issues
+      in different statuses and an unlinked pull request.
+    mock_evidence:
+      open_non_draft_pull_requests:
+        items:
+        - number: 3
+          title: 'chore: tune connection pool'
+          body: Implements PAY-5.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        - number: 4
+          title: 'fix: retry behavior'
+          body: Addresses PAY-6.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/4
+        - number: 5
+          title: 'docs: clarify setup'
+          body: Documentation-only change.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/5
+      jira_project_issues_and_statuses:
+        issues:
+        - key: PAY-5
+          status:
+            name: In Progress
+        - key: PAY-6
+          status:
+            name: Backlog
+    parameters:
+      jira_project: PAY
+    expected_subjects:
+    - id: PR-3
+      descriptive_id: 'chore: tune connection pool'
+      number: 3
+      title: 'chore: tune connection pool'
+      body: Implements PAY-5.
+      jira_key: PAY-5
+      jira_issue_found: true
+      jira_status: In Progress
+    - id: PR-4
+      descriptive_id: 'fix: retry behavior'
+      number: 4
+      title: 'fix: retry behavior'
+      body: Addresses PAY-6.
+      jira_key: PAY-6
+      jira_issue_found: true
+      jira_status: Backlog
+    - id: PR-5
+      descriptive_id: 'docs: clarify setup'
+      number: 5
+      title: 'docs: clarify setup'
+      body: Documentation-only change.
+      jira_key: ''
+      jira_issue_found: false
+      jira_status: ''
+  - description: No open, non-draft pull requests are in scope.
+    mock_evidence:
+      open_non_draft_pull_requests:
+        items: []
+      jira_project_issues_and_statuses:
+        issues: []
+    parameters:
+      jira_project: PAY
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: The linked Jira issue is In Progress.
+    subject:
+      id: PR-3
+      descriptive_id: 'chore: tune connection pool'
+      number: 3
+      title: 'chore: tune connection pool'
+      body: Implements PAY-5.
+      jira_key: PAY-5
+      jira_issue_found: true
+      jira_status: In Progress
+    parameters:
+      jira_project: PAY
+    expected_state: COMPLIANT
+  - description: The linked Jira issue is In Review.
+    subject:
+      id: PR-6
+      descriptive_id: 'fix: validate payment response'
+      number: 6
+      title: 'fix: validate payment response'
+      body: Addresses PAY-8.
+      jira_key: PAY-8
+      jira_issue_found: true
+      jira_status: In Review
+    parameters:
+      jira_project: PAY
+    expected_state: COMPLIANT
+  - description: The linked Jira issue is in Backlog.
+    subject:
+      id: PR-4
+      descriptive_id: 'fix: retry behavior'
+      number: 4
+      title: 'fix: retry behavior'
+      body: Addresses PAY-6.
+      jira_key: PAY-6
+      jira_issue_found: true
+      jira_status: Backlog
+    parameters:
+      jira_project: PAY
+    expected_state: NON_COMPLIANT
+  - description: The pull request has no linked Jira issue.
+    subject:
+      id: PR-5
+      descriptive_id: 'docs: clarify setup'
+      number: 5
+      title: 'docs: clarify setup'
+      body: Documentation-only change.
+      jira_key: ''
+      jira_issue_found: false
+      jira_status: ''
+    parameters:
+      jira_project: PAY
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true
