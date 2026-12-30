@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.policy.mine_repairs import mine_repairs_directory
-from src.policy.trace import TEXT_REDACTED, redact_secrets
+from vatuta.policy.trace import TEXT_REDACTED, redact_secrets
 
 SIGNATURE_INPUTS: dict[str, tuple[str, ...]] = {
     "PolicyDecompositionSignature": ("policy_text", "construction_context"),

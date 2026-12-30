@@ -7,8 +7,8 @@ from typing import Generator
 
 import pytest
 
-from src.entities.manager import EntityManager
-from src.entities.models import SourceReference
+from vatuta.entities.manager import EntityManager
+from vatuta.entities.models import SourceReference
 
 
 @pytest.fixture

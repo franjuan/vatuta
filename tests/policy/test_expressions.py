@@ -6,8 +6,8 @@ from unittest.mock import patch
 import jsonata
 import pytest
 
-from src.policy.expression_error import ExpressionError
-from src.policy.expressions import (
+from vatuta.policy.expression_error import ExpressionError
+from vatuta.policy.expressions import (
     compile_cel,
     compile_jsonata,
     evaluate_cel,
@@ -19,12 +19,12 @@ from src.policy.expressions import (
     run_selection,
     truncate_output,
 )
-from src.policy.subjects import has_valid_identity, validate_subjects
+from vatuta.policy.subjects import has_valid_identity, validate_subjects
 
 
 def test_jsonata_compilation_applies_runtime_and_depth_limits() -> None:
     """Every JSONata expression uses the approved bounded evaluator and regex engine."""
-    with patch("src.policy.expressions.jsonata.Jsonata", wraps=jsonata.Jsonata) as constructor:
+    with patch("vatuta.policy.expressions.jsonata.Jsonata", wraps=jsonata.Jsonata) as constructor:
         compile_jsonata("1")
     args = constructor.call_args.args
     assert callable(args[1])

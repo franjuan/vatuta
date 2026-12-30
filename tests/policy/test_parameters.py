@@ -3,8 +3,8 @@
 import json
 from typing import Any
 
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.parameters import merge_parameters, resolve_parameters
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.parameters import merge_parameters, resolve_parameters
 
 _UNSET: Any = object()
 

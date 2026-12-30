@@ -4,7 +4,7 @@ import unittest
 
 import litellm.exceptions as litellm_exceptions
 
-from src.llm.errors import (
+from vatuta.llm.errors import (
     LLMAuthenticationError,
     LLMBadRequestError,
     LLMConfigurationError,

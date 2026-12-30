@@ -7,21 +7,21 @@ from unittest.mock import patch
 
 from dspy import Prediction
 
-from src.policy.agent import guided_check
-from src.policy.config import PolicyConfig
-from src.policy.files import save_controls
-from src.policy.invocation_context import InvocationContext
-from src.policy.models.client_control_query import ClientControlQuery
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.policy_execute_result import PolicyExecuteResult
+from vatuta.policy.agent import guided_check
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.files import save_controls
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.models.client_control_query import ClientControlQuery
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.policy_execute_result import PolicyExecuteResult
 
 
 def test_guided_provider_separates_prompt_and_metadata() -> None:
     """Guided prompt and candidate metadata remain data in the provider request."""
     from dspy.utils import DummyLM
 
-    from src.policy.llm_runner import run_signature
-    from src.policy.signatures.policy_check_rule_selection import PolicyCheckRuleSelectionSignature
+    from vatuta.policy.llm_runner import run_signature
+    from vatuta.policy.signatures.policy_check_rule_selection import PolicyCheckRuleSelectionSignature
 
     lm = DummyLM([{"done": True, "query": {}, "selected_controls": []}])
     run_signature(
@@ -56,7 +56,7 @@ def test_guided_check_confirms_shown_pair_and_shares_invocation(
         calls.append((request, context))
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", side_effect=answers):
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers):
         result = asyncio.run(guided_check("Check example project", tmp_path, policy_config, ctx, None, execute))
     assert not result.errors and result.invocation_id == "guided-id"
     assert calls[0][1] is ctx and calls[0][0].controls[0].id == reference_control.id
@@ -77,7 +77,7 @@ def test_invalid_extraction_response_identifies_its_stage(
         calls.append(request)
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", side_effect=answers):
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext(), None, execute))
     assert result.errors[0].stage == "check_parameter_extraction"
     assert not calls
@@ -101,7 +101,7 @@ def test_guided_check_skips_extraction_without_parameters(
         calls.append(request)
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", side_effect=answers) as model:
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers) as model:
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext(), None, execute))
     assert not result.errors and len(calls) == 1
     assert calls[0].parameters == {} and model.call_count == 2
@@ -125,7 +125,7 @@ def test_guided_check_selects_one_same_id_variant(
         calls.append(request)
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", side_effect=answers):
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext(), None, execute))
     assert not result.errors and len(calls) == 1
     assert [control.id for control in calls[0].controls] == [reference_control.id]
@@ -150,7 +150,7 @@ def test_extraction_receives_only_confirmed_control_declarations(
     async def execute(request: Any, context: InvocationContext) -> PolicyExecuteResult:
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", side_effect=answers) as model:
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers) as model:
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext(), None, execute))
     assert not result.errors
     declarations = model.call_args_list[-1].kwargs["parameters"]
@@ -165,7 +165,7 @@ def test_guided_check_rejects_confirmed_empty_selection(policy_config: PolicyCon
         calls.append(request)
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
-    with patch("src.policy.agent.run_signature", return_value=Prediction(done=True, selected_controls=[])):
+    with patch("vatuta.policy.agent.run_signature", return_value=Prediction(done=True, selected_controls=[])):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext(), None, execute))
     assert result.errors[0].code == "NO_CONTROLS_MATCHED"
     assert not calls
@@ -180,7 +180,7 @@ def test_guided_check_rejects_unseen_pair_without_execution(policy_config: Polic
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
     answer = Prediction(done=True, query={}, selected_controls=[{"file": "secret.yaml", "id": "secret"}])
-    with patch("src.policy.agent.run_signature", return_value=answer):
+    with patch("vatuta.policy.agent.run_signature", return_value=answer):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute))
     assert result.errors[0].code == "INVALID_CONTROL_SELECTION"
     assert not calls
@@ -194,7 +194,7 @@ def test_guided_check_rejects_unconfirmed_selection(policy_config: PolicyConfig,
         raise AssertionError("Execution must not be called")
 
     response = Prediction(done=False, query={}, selected_controls=[])
-    with patch("src.policy.agent.run_signature", return_value=response):
+    with patch("vatuta.policy.agent.run_signature", return_value=response):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute))
     assert result.errors[0].code == "CONTROL_SELECTION_INCOMPLETE"
 
@@ -214,7 +214,7 @@ def test_guided_check_cannot_confirm_truncated_candidate(
     async def execute(request: Any, context: InvocationContext) -> PolicyExecuteResult:
         raise AssertionError("Execution must not be called")
 
-    with patch("src.policy.agent.run_signature", side_effect=answers) as runner:
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers) as runner:
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute))
     assert result.errors[0].code == "INVALID_CONTROL_SELECTION"
     import json
@@ -240,7 +240,7 @@ def test_guided_query_stays_within_client_scope(
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
     scope = ClientControlQuery(glob="allowed/**/*.yaml")
-    with patch("src.policy.agent.run_signature", side_effect=answers):
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers):
         result = asyncio.run(
             guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute, scope=scope)
         )
@@ -271,7 +271,7 @@ def test_guided_selection_rechecks_id_on_reload(
     async def execute(request: Any, context: InvocationContext) -> PolicyExecuteResult:
         raise AssertionError("Changed controls must not execute")
 
-    with patch("src.policy.agent.run_signature", side_effect=select):
+    with patch("vatuta.policy.agent.run_signature", side_effect=select):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute))
     assert result.errors[0].code == "INVALID_CONTROL_SELECTION"
 
@@ -291,6 +291,6 @@ def test_guided_invalid_extracted_values_never_dispatch(
     async def execute(request: Any, context: InvocationContext) -> PolicyExecuteResult:
         raise AssertionError("Invalid parameters must not be dispatched")
 
-    with patch("src.policy.agent.run_signature", side_effect=answers):
+    with patch("vatuta.policy.agent.run_signature", side_effect=answers):
         result = asyncio.run(guided_check("check", tmp_path, policy_config, InvocationContext("id"), None, execute))
     assert result.errors[0].code == "INVALID_PARAMETER_VALUE" and not result.results

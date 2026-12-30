@@ -63,8 +63,9 @@ evidence:
       literal: 1
   complete_when: '($items := data.items; $count($items) > -1 and $type($items) = "array"
     and $type(data.total_count) = "number" and $count($items) = data.total_count and
-    data.incomplete_results = false and arguments.owner = "franjuan" and arguments.repo
-    = "vatuta-payments-demo" and $contains(arguments.query, "is:pr is:open draft:false")
+    data.incomplete_results = false and $type(arguments.owner) = "string" and $type(arguments.repo)
+    = "string" and $contains(arguments.query, "repo:" & arguments.owner & "/" & arguments.repo)
+    and $contains(arguments.query, "is:pr is:open draft:false")
     and $count($filter($items, function($pr) { $type($pr) = "object" and $pr.state
     = "open" and $pr.draft = false })) = $count($items) and ($exists(response.isError)
     ? response.isError = false : true))'
@@ -78,15 +79,15 @@ evidence:
       literal: key,status,summary
     limit:
       literal: 50
-  complete_when: '($issues := data.issues; $count($issues) > -1 and $type($issues)
-    = "array" and arguments.limit > 0 and $contains(arguments.jql, "project = PAY")
-    and $contains(arguments.jql, "In Progress") and $contains(arguments.jql, "In Review")
-    and ($exists(data.total) and data.total >= 0 ? $count($issues) = data.total :
-    $count($issues) < ($exists(data.max_results) ? data.max_results : arguments.limit))
-    and $count($filter($issues, function($issue) { $type($issue) = "object" and $substring($issue.key,
-    0, 4) = "PAY-" and ($issue.status.name = "In Progress" or $issue.status.name =
-    "In Review") })) = $count($issues) and ($exists(response.isError) ? response.isError
-    = false : true))'
+  complete_when: '($issues := data.issues; $project := $substringBefore($substringAfter(arguments.jql,
+    "project = "), " "); $count($issues) > -1 and $type($issues) = "array" and arguments.limit
+    > 0 and $contains(arguments.jql, "project = ") and $project != "" and $contains(arguments.jql,
+    "In Progress") and $contains(arguments.jql, "In Review") and ($exists(data.total)
+    and data.total >= 0 ? $count($issues) = data.total : $count($issues) < ($exists(data.max_results)
+    ? data.max_results : arguments.limit)) and $count($filter($issues, function($issue)
+    { $type($issue) = "object" and $substringBefore($issue.key, "-") = $project and
+    ($issue.status.name = "In Progress" or $issue.status.name = "In Review") })) =
+    $count($issues) and ($exists(response.isError) ? response.isError = false : true))'
 selection: "(\n  $pull_requests := evidence.search_open_non_draft_pull_requests.items;\n\
   \  $active_issues := evidence.search_active_jira_issues.issues;\n  $append(\n  \
   \  [],\n    $map(\n      $filter($pull_requests, function($pr) { $pr.state = \"\
@@ -210,6 +211,46 @@ test_cases:
         limit: 50
       response: {}
     expected_complete: false
+  - description: Cross-parameter GitHub search succeeds for an alternative owner and repository.
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        items:
+        - number: 12
+          title: 'BILL-7: validate invoice webhook'
+          body: Linked to BILL-7.
+          state: open
+          draft: false
+          html_url: https://github.com/acme/billing-service/pull/12
+        total_count: 1
+        incomplete_results: false
+      arguments:
+        owner: acme
+        repo: billing-service
+        query: repo:acme/billing-service is:pr is:open draft:false
+        perPage: 100
+        page: 1
+      response: {}
+    expected_complete: true
+  - description: Cross-parameter Jira search succeeds for an alternative project key.
+    evidence: search_active_jira_issues
+    context:
+      data:
+        total: -1
+        start_at: 0
+        max_results: 50
+        issues:
+        - key: BILL-7
+          status:
+            name: In Progress
+            category: In Progress
+          summary: Validate invoice webhook
+      arguments:
+        jql: project = BILL AND status in ("In Progress", "In Review")
+        fields: key,status,summary
+        limit: 50
+      response: {}
+    expected_complete: true
   selection_tests:
   - description: Select every open, non-draft pull request, including one with an
       active Jira reference and one without a reference.

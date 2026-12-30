@@ -249,20 +249,43 @@ just assistant "What tickets are blocking the release?" 20
 
 ## Policy Controls
 
-Configure `policy.evidence_tools` and read-only MCP servers in `config/vatuta.yaml`, then create and check local
-controls. A query uses local YAML files and does not require LLM credentials. Compiled DSPy prompt artifacts load from
-`src/policy/compiled/` by default (overridable via `policy.compiled_prompts_dir`).
+### One-line installation (CLI & Agent Skill)
+
+Install only the lightweight Policy Checker core (`vatuta`) or include the full RAG & ingestion stack
+(`vatuta[rag]`):
 
 ```bash
-poetry run vatuta policy create --policy-file policy.md --policy-id release --format json
-poetry run vatuta policy query --id 'release-*' --format json
-poetry run vatuta policy execute --id 'release-*' --parameters '{"repository":"org/repo"}' --format json
-poetry run vatuta policy check "Check the release controls for org/repo" --format json
+# Lightweight CLI + Policy Checker core
+uv tool install vatuta           # or: pipx install vatuta
+
+# Full CLI including RAG, Qdrant, and ingestion sources
+uv tool install "vatuta[rag]"
+
+# Zero-install execution
+uvx vatuta policy query --help
+
+# Install the vatuta-policy Agent Skill across AI coding agents
+npx skills add franjuan/vatuta --skill vatuta-policy
+# Or install the skill bundled with the vatuta CLI:
+vatuta skill install             # installs to ~/.agents/skills/vatuta-policy (--project / --target supported)
 ```
 
-Controls are stored under `policy.controls_directory`; pass `--controls-dir` to query another directory or
-`--output-dir` when creating controls. Traces use `policy.trace_directory`, authoring self-repair retries use
-`policy.authoring_max_retries`, and optional evaluation snapshots use `policy.capture_eval_dir`. The tracked
+Configure `policy.evidence_tools` and read-only MCP servers (`docker_stdio` containers or pre-running
+`streamable_http` endpoints) in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`), then create and
+check controls. Queries use local YAML files and require no LLM credentials or network access. Compiled DSPy prompt
+artifacts load from `src/vatuta/policy/compiled/` by default (overridable via `policy.compiled_prompts_dir`).
+
+```bash
+vatuta policy create --policy-file policy.md --policy-id release --format json
+vatuta policy query --id 'release-*' --format json
+vatuta policy execute --id 'release-*' --parameters '{"repository":"org/repo"}' --format json
+vatuta policy check "Check the release controls for org/repo" --format json
+```
+
+Controls and traces follow XDG defaults (`~/.local/share/vatuta/controls` and `~/.local/state/vatuta/traces`),
+automatically stay inside `./.vatuta/controls` and `./.vatuta/traces` when a workspace `.vatuta/` directory exists,
+and preserve legacy `./data/controls` and `./logs/policy` paths in repository checkouts. Pass `--controls-dir`,
+`--output-dir`, `--trace-dir`, or `$VATUTA_HOME` to override. The tracked
 [vatuta-policy Agent Skill](skills/vatuta-policy/SKILL.md) exposes the same query, create, and execute handlers.
 See [Policy Checker Design](docs/policy-checker/design.md), the
 [DSPy Evaluation & GEPA Optimization Guide](docs/policy-checker/dspy-optimization.md), and the
@@ -487,17 +510,18 @@ See [docs/qdrant_setup.md](docs/qdrant_setup.md) for full setup and troubleshoot
 ```text
 vatuta/
 ├── src/
-│   ├── client/        # CLI entry point (Typer app)
-│   ├── entities/      # Global Entity Manager (cross-source identity resolution)
-│   ├── llm/           # Centralized LLM provider abstraction and DSPy LM builder
-│   ├── mcp/           # Sandboxed Docker-stdio MCP server runtime
-│   ├── metrics/       # Prometheus metrics collectors
-│   ├── models/        # Pydantic data models (Document, Chunk, Config)
-│   ├── policy/        # Policy validation engine, DSPy signatures, compiled prompts
-│   ├── rag/           # RAG engine, LangGraph agent, Qdrant manager, tools
-│   ├── sources/       # Data source connectors (Jira, Confluence, Slack, GitLab)
-│   └── utils/         # Shared utilities
-├── skills/            # Agent Skills (vatuta-policy)
+│   └── vatuta/
+│       ├── client/    # CLI entry point (Typer app: policy, skill, RAG commands)
+│       ├── entities/  # Global Entity Manager (cross-source identity resolution)
+│       ├── llm/       # Centralized LLM provider abstraction and DSPy LM builder
+│       ├── mcp/       # MCP server runtime (hardened Docker stdio + Streamable HTTP)
+│       ├── metrics/   # Prometheus metrics collectors
+│       ├── models/    # Pydantic data models (Document, Chunk, Config)
+│       ├── policy/    # Policy validation engine, DSPy signatures, compiled prompts
+│       ├── rag/       # RAG engine, LangGraph agent, Qdrant manager, tools
+│       ├── sources/   # Data source connectors (Jira, Confluence, Slack, GitLab)
+│       └── utils/     # Shared utilities (paths, logging, async runner, cache)
+├── skills/            # Agent Skills (vatuta-policy, bundled into wheel)
 ├── evals/             # Offline DSPy evaluation and GEPA optimization harness
 ├── tests/             # Unit tests (pytest)
 ├── docs/              # Documentation

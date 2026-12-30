@@ -33,8 +33,8 @@ just install-spacy
 
 ### Using JIRA Integration
 
-The JIRA source can be configured in `config/vatuta.yaml`. See the [JIRA source documentation]
-(sources/jira.md) for detailed configuration options.
+The JIRA source can be configured in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`).
+See the [JIRA source documentation](sources/jira.md) for detailed configuration options.
 
 To query the assistant with JIRA data:
 
@@ -61,8 +61,8 @@ Note: Confluence uses the same JIRA credentials (same Atlassian instance).
 
 ### Using Confluence Integration
 
-The Confluence source can be configured in `config/vatuta.yaml`. See the
- [Confluence source documentation](sources/confluence.md) for detailed configuration options.
+The Confluence source can be configured in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`).
+See the [Confluence source documentation](sources/confluence.md) for detailed configuration options.
 
 To query the assistant with Confluence data:
 
@@ -96,8 +96,8 @@ poetry install
 
 ### Using Slack Integration
 
-The Slack source can be configured in `config/vatuta.yaml`. See the
- [Slack source documentation](sources/slack.md) for detailed configuration options including:
+The Slack source can be configured in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`).
+See the [Slack source documentation](sources/slack.md) for detailed configuration options including:
 
 - Channel filtering by ID or name patterns
 - Date range filtering with `initial_lookback_days`
@@ -148,9 +148,9 @@ All integrations share these common features:
 
 ## Configuration
 
-All sources are configured via `config/vatuta.yaml`. Each source can be enabled/disabled
- individually and supports specific configuration options. See the individual source
- documentation in `docs/sources/` for detailed configuration schemas.
+All sources are configured via `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`). Each source can
+be enabled/disabled individually and supports specific configuration options. See the individual source documentation in
+`docs/sources/` for detailed configuration schemas.
 
 Example configuration structure:
 

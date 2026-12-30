@@ -8,7 +8,7 @@ from unittest.mock import patch
 # Add src to path
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
-from src.sources.confluence import ConfluenceCheckpoint, ConfluenceConfig, ConfluenceSource
+from vatuta.sources.confluence import ConfluenceCheckpoint, ConfluenceConfig, ConfluenceSource
 
 # Mock config and secrets
 # Mock config and secrets
@@ -33,8 +33,8 @@ def test_confluence_source() -> None:
 
     # Mock the Confluence client
     with (
-        patch("src.sources.confluence.Confluence") as MockConfluence,
-        patch("src.sources.confluence.ConfluenceSource.CONFLUENCE_API_LIMIT", 1),
+        patch("vatuta.sources.confluence.Confluence") as MockConfluence,
+        patch("vatuta.sources.confluence.ConfluenceSource.CONFLUENCE_API_LIMIT", 1),
     ):
         mock_client = MockConfluence.return_value
 
@@ -203,8 +203,8 @@ def test_confluence_entity_tagging() -> None:
 
     # 2. Mock Client
     with (
-        patch("src.sources.confluence.Confluence") as MockConfluence,
-        patch("src.sources.confluence.ConfluenceSource.CONFLUENCE_API_LIMIT", 1),
+        patch("vatuta.sources.confluence.Confluence") as MockConfluence,
+        patch("vatuta.sources.confluence.ConfluenceSource.CONFLUENCE_API_LIMIT", 1),
     ):
         mock_client = MockConfluence.return_value
 

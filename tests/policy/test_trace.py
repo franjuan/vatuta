@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from src.policy.invocation_context import InvocationContext
-from src.policy.models.evidence_declaration import EvidenceDeclaration
-from src.policy.pointers import resolve_pointer, validate_pointer
-from src.policy.trace import (
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.models.evidence_declaration import EvidenceDeclaration
+from vatuta.policy.pointers import resolve_pointer, validate_pointer
+from vatuta.policy.trace import (
     read_trace,
     redact_secrets,
     redact_text,
@@ -16,7 +16,7 @@ from src.policy.trace import (
     trace_uri,
     write_trace,
 )
-from src.policy.trace_resource_error import TraceResourceError
+from vatuta.policy.trace_resource_error import TraceResourceError
 
 TOKEN = "ghp_" + "a" * 24
 

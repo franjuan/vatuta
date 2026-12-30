@@ -8,18 +8,18 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from src.policy.files import query_controls, save_controls
-from src.policy.models.argument_binding import ArgumentBinding
-from src.policy.models.client_control_query import ClientControlQuery
-from src.policy.models.client_control_query_result import ClientControlQueryResult
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.merged_parameter import MergedParameter
-from src.policy.models.parameter_declaration import ParameterDeclaration
-from src.policy.models.policy_create_request import PolicyCreateRequest
-from src.policy.models.policy_execute_request import PolicyExecuteRequest
-from src.policy.models.policy_execute_result import PolicyExecuteResult
-from src.policy.models.semantic_criterion import SemanticCriterion
-from src.policy.models.subject_result import SubjectResult
+from vatuta.policy.files import query_controls, save_controls
+from vatuta.policy.models.argument_binding import ArgumentBinding
+from vatuta.policy.models.client_control_query import ClientControlQuery
+from vatuta.policy.models.client_control_query_result import ClientControlQueryResult
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.merged_parameter import MergedParameter
+from vatuta.policy.models.parameter_declaration import ParameterDeclaration
+from vatuta.policy.models.policy_create_request import PolicyCreateRequest
+from vatuta.policy.models.policy_execute_request import PolicyExecuteRequest
+from vatuta.policy.models.policy_execute_result import PolicyExecuteResult
+from vatuta.policy.models.semantic_criterion import SemanticCriterion
+from vatuta.policy.models.subject_result import SubjectResult
 
 
 @pytest.mark.parametrize("value", [float("nan"), {1: "value"}, object()])
@@ -271,8 +271,8 @@ def test_merged_parameter_serialization_by_presence() -> None:
 
 def test_creation_result_never_mixes_controls_and_errors(reference_control: ControlDefinition) -> None:
     """Creation failures cannot release partially constructed controls."""
-    from src.policy.models.error_detail import ErrorDetail
-    from src.policy.models.policy_create_result import PolicyCreateResult
+    from vatuta.policy.models.error_detail import ErrorDetail
+    from vatuta.policy.models.policy_create_result import PolicyCreateResult
 
     error = ErrorDetail(code="TEST_FAILURE", stage="creation", message="Failure")
     with pytest.raises(ValidationError):

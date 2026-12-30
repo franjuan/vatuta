@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-from src.utils.logging_config import LoggerWriter, setup_logging
+from vatuta.utils.logging_config import LoggerWriter, setup_logging
 
 
 def test_policy_logs_use_stderr(capsys: Any) -> None:
     """Policy diagnostics must not contaminate JSON on stdout."""
     setup_logging(config_path="config/logging.yaml", policy=True)
-    logging.getLogger("src.policy.test").info("policy diagnostic")
+    logging.getLogger("vatuta.policy.test").info("policy diagnostic")
     captured = capsys.readouterr()
     assert "policy diagnostic" in captured.err
     assert "policy diagnostic" not in captured.out
@@ -55,7 +55,7 @@ def test_setup_logging_verbose(tmp_path: Path) -> None:
     non_existent = tmp_path / "non_existent.yaml"
     setup_logging(config_path=str(non_existent), verbose=True)
     assert logging.getLogger().level == logging.DEBUG
-    assert logging.getLogger("src").level == logging.DEBUG
+    assert logging.getLogger("vatuta").level == logging.DEBUG
 
 
 def test_setup_logging_valid_yaml(tmp_path: Path) -> None:
@@ -73,11 +73,38 @@ root:
   level: WARNING
   handlers: [console]
 loggers:
-  src:
+  vatuta:
     level: INFO
 """,
         encoding="utf-8",
     )
 
     setup_logging(config_path=str(config_file), verbose=False)
-    assert logging.getLogger("src").level == logging.INFO
+    assert logging.getLogger("vatuta").level == logging.INFO
+
+
+def test_policy_logs_use_stderr_with_legacy_logging_yaml(tmp_path: Path, capsys: Any) -> None:
+    """Policy diagnostics still route to stderr even if user logging.yaml lists legacy src.policy."""
+    config_file = tmp_path / "logging.yaml"
+    config_file.write_text(
+        """
+version: 1
+disable_existing_loggers: false
+handlers:
+  console:
+    class: logging.StreamHandler
+    stream: ext://sys.stdout
+root:
+  level: INFO
+  handlers: [console]
+loggers:
+  src.policy:
+    level: INFO
+""",
+        encoding="utf-8",
+    )
+    setup_logging(config_path=str(config_file), policy=True)
+    logging.getLogger("vatuta.policy.legacy_test").info("legacy policy diagnostic")
+    captured = capsys.readouterr()
+    assert "legacy policy diagnostic" in captured.err
+    assert "legacy policy diagnostic" not in captured.out

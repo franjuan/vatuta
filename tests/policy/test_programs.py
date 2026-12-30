@@ -8,16 +8,16 @@ import dspy
 from dspy.utils import DummyLM
 
 from evals.policy.metrics import METRIC_REGISTRY
-from src.policy.creation import _capture_snapshot
-from src.policy.discovery_module import EvidenceDiscoveryModule
-from src.policy.evidence_sample import EvidenceSample
-from src.policy.guided_selection_module import GuidedRuleSelectionModule
-from src.policy.invocation_context import InvocationContext
-from src.policy.llm_runner import PROGRAM_REGISTRY, PolicyChatAdapter, run_signature
-from src.policy.programs import PolicyProgramRegistry
-from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
-from src.policy.signatures.policy_parameters import PolicyParametersSignature
-from src.policy.signatures.semantic_criterion import SemanticCriterionSignature
+from vatuta.policy.creation import _capture_snapshot
+from vatuta.policy.discovery_module import EvidenceDiscoveryModule
+from vatuta.policy.evidence_sample import EvidenceSample
+from vatuta.policy.guided_selection_module import GuidedRuleSelectionModule
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.llm_runner import PROGRAM_REGISTRY, PolicyChatAdapter, run_signature
+from vatuta.policy.programs import PolicyProgramRegistry
+from vatuta.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from vatuta.policy.signatures.policy_parameters import PolicyParametersSignature
+from vatuta.policy.signatures.semantic_criterion import SemanticCriterionSignature
 
 
 def test_registry_falls_back_to_baseline_and_loads_compiled_artifact(tmp_path: Path) -> None:
@@ -132,20 +132,62 @@ def test_policy_chat_adapter_tolerates_marker_spacing() -> None:
 
 def test_jsonata_signatures_embed_jsonata_reference() -> None:
     """Discovery, completeness, and selection signatures include the JSONata quick reference."""
-    from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
-    from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
-    from src.policy.signatures.rule_selection import RuleSelectionSignature
+    from vatuta.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
+    from vatuta.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
+    from vatuta.policy.signatures.rule_selection import RuleSelectionSignature
 
     for sig in (EvidenceDiscoverySignature, EvidenceCompletenessSignature, RuleSelectionSignature):
         prompt = PolicyChatAdapter().format(sig, [], dict.fromkeys(sig.input_fields, ""))[0]["content"]
         assert "JSONata Quick Reference" in prompt and "$append([], expr)" in prompt
 
 
+def test_score_completeness_penalizes_hardcoded_construction_values() -> None:
+    """GEPA completeness metric rejects hardcoded construction_value literals and counterfactual failures."""
+    from evals.policy.optimize import load_dataset
+
+    examples = load_dataset(
+        Path("pocs/policy_demo/datasets/EvidenceCompletenessSignature.jsonl"),
+        "EvidenceCompletenessSignature",
+    )
+    assert examples
+    first = examples[0]
+    leaky_pred = dspy.Prediction(
+        evidence_checks={
+            "find_open_non_draft_pull_requests": {
+                "complete_when": 'arguments.owner = "franjuan" and data.incomplete_results = false'
+            },
+            "find_pay_project_issues": {"complete_when": '$contains(arguments.jql, "project = PAY")'},
+        },
+        completeness_tests=[
+            {
+                "description": "ok",
+                "evidence": "find_open_non_draft_pull_requests",
+                "context": {
+                    "data": {"incomplete_results": False},
+                    "arguments": {"owner": "franjuan"},
+                    "response": {},
+                },
+                "expected_complete": True,
+            },
+            {
+                "description": "ok2",
+                "evidence": "find_pay_project_issues",
+                "context": {"data": {}, "arguments": {"jql": "project = PAY"}, "response": {}},
+                "expected_complete": True,
+            },
+        ],
+    )
+    res = METRIC_REGISTRY["EvidenceCompletenessSignature"](first, leaky_pred)
+    assert res.score <= 0.40
+    assert "hardcodes construction_value" in res.feedback
+    assert "counterfactual cross-parameter" in res.feedback
+
+
 def test_mine_repairs_from_trace_produces_verified_dataset_and_filters_gold_source(tmp_path: Path) -> None:
     """Self-repaired (failed -> passed) stage calls mine into silver datasets scored by METRIC_REGISTRY."""
     from evals.policy.mine_repairs import mine_repairs_directory
     from evals.policy.optimize import load_dataset
-    from src.policy.signatures.rule_criterion import RuleCriterionSignature
+    from vatuta.policy.signatures.rule_criterion import RuleCriterionSignature
 
     trace_dir = tmp_path / "traces" / "inv-1"
     trace_dir.mkdir(parents=True)

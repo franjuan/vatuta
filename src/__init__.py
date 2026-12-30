@@ -1,1 +1,0 @@
-"""Vatuta package initialization."""

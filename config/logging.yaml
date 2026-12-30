@@ -25,13 +25,13 @@ root:
     - console
 
 loggers:
-  src:
+  vatuta:
     level: INFO
 
-  src.rag.agent:
+  vatuta.rag.agent:
     level: DEBUG
 
-  src.policy:
+  vatuta.policy:
     level: INFO
     handlers: [policy_stderr]
     propagate: false

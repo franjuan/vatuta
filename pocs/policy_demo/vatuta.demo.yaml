@@ -8,14 +8,6 @@ rag:
   router_backend: "demo"
   generator_backend: "demo"
 
-qdrant:
-  url: "http://localhost:6333"
-  collection_name: "unused_policy_demo"
-  embeddings_model: "intfloat/multilingual-e5-small"
-  sparse_embeddings_model: "Qdrant/bm25"
-
-sources: {}
-
 mcp_servers:
   github:
     image: "ghcr.io/github/github-mcp-server@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"

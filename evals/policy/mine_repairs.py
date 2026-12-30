@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from src.policy.expressions import run_selection
-from src.policy.trace import TEXT_REDACTED, redact_secrets
+from vatuta.policy.expressions import run_selection
+from vatuta.policy.trace import TEXT_REDACTED, redact_secrets
 
 
 def _has_redacted(value: Any) -> bool:

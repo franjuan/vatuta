@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from src.models.config import ConfigLoader
-from src.policy.config import PolicyConfig
+from vatuta.models.config import ConfigLoader
+from vatuta.policy.config import PolicyConfig
 
 
 def test_defaults() -> None:
-    """Defaults match the specification."""
+    """Defaults defer path resolution to workspace/XDG resolvers."""
     config = PolicyConfig()
-    assert (config.controls_directory, config.trace_directory) == ("data/controls", "logs/policy")
+    assert (config.controls_directory, config.trace_directory) == (None, None)
     assert (config.trial_attempts, config.discovery_max_queries, config.discovery_max_output_bytes) == (1, 5, 4096)
     assert (config.check_max_filter_queries, config.check_max_output_bytes) == (3, 4096)
     assert config.evidence_tools == {}
@@ -51,3 +51,14 @@ def test_fixture_and_pre_feature_config_load(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert ConfigLoader.load(str(legacy)).policy == PolicyConfig()
+
+
+def test_policy_only_config_loads_without_qdrant_sources_or_rag(tmp_path: Path) -> None:
+    """Policy-only configurations do not require dummy qdrant, sources, or rag sections."""
+    minimal = tmp_path / "policy-only.yaml"
+    minimal.write_text("policy:\n  controls_directory: /tmp/controls\n", encoding="utf-8")
+    loaded = ConfigLoader.load(str(minimal))
+    assert loaded.qdrant is None
+    assert loaded.rag is None
+    assert loaded.sources.slack == {}
+    assert loaded.policy.controls_directory == "/tmp/controls"

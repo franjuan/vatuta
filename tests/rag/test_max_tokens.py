@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
 
-from src.client.client import app
-from src.models.config import ConfigLoader
+from vatuta.client.client import app
+from vatuta.models.config import ConfigLoader
 
 
 def test_ask_max_tokens_override() -> None:
@@ -22,10 +22,10 @@ def test_ask_max_tokens_override() -> None:
     mock_config.entities_manager.storage_path = "data/entities.json"
 
     with patch.object(ConfigLoader, "load", return_value=mock_config):
-        with patch("src.client.client._run_preflight_validation"):
-            with patch("src.client.client.QdrantDocumentManager"):
-                with patch("src.client.client._get_enabled_sources", return_value=[]):
-                    with patch("src.rag.agent.RAGAgent") as MockAgent:
+        with patch("vatuta.client.client._run_preflight_validation"):
+            with patch("vatuta.client.client.QdrantDocumentManager"):
+                with patch("vatuta.client.client._get_enabled_sources", return_value=[]):
+                    with patch("vatuta.rag.agent.RAGAgent") as MockAgent:
                         mock_agent_instance = MagicMock()
                         mock_agent_instance.run.return_value = {
                             "answer": "Answer with overridden tokens",

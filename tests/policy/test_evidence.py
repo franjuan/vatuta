@@ -7,15 +7,16 @@ from typing import Any
 import pytest
 from mcp.types import CallToolResult
 
-from src.mcp.config import MCPContainerConfig
-from src.policy.config import PolicyConfig
-from src.policy.evidence import EvidenceCollector
-from src.policy.evidence_error import EvidenceError
-from src.policy.evidence_response import extract_payload, normalize_json
-from src.policy.models.evidence_declaration import EvidenceDeclaration
-from src.policy.safe_stderr_sink import SafeStderrSink
-from src.policy.server_unavailable_error import ServerUnavailableError
 from tests.policy.fake_mcp_server import FakeMCPServer, reference_payloads
+from vatuta.mcp.config import MCPContainerConfig
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.evidence import EvidenceCollector
+from vatuta.policy.evidence_error import EvidenceError
+from vatuta.policy.evidence_response import extract_payload, normalize_json
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.evidence_declaration import EvidenceDeclaration
+from vatuta.policy.safe_stderr_sink import SafeStderrSink
+from vatuta.policy.server_unavailable_error import ServerUnavailableError
 
 
 def declaration(complete_when: str = "data.complete = true") -> EvidenceDeclaration:
@@ -67,7 +68,7 @@ def test_cyclic_python_values_are_rejected() -> None:
 
 def test_model_projection_removes_scripts_without_changing_original() -> None:
     """Sanitization modifies only the model projection and leaves plain text unchanged."""
-    from src.policy.semantic import _sanitize
+    from vatuta.policy.semantic import _sanitize
 
     evidence = {"html": "<p>Safe<script>danger()</script></p>", "text": "literal < 5", "nested": ["plain"]}
     projected = _sanitize(evidence)
@@ -104,10 +105,10 @@ def test_subprocess_diagnostics_never_log_content(caplog: pytest.LogCaptureFixtu
 
 def test_policy_stderr_sink_uses_policy_logger() -> None:
     """Policy-owned MCP diagnostics inherit the policy stderr routing."""
-    from src.policy.evidence import _policy_stderr
+    from vatuta.policy.evidence import _policy_stderr
 
     sink = _policy_stderr(logging.getLogger("external.mcp.reference"))
-    assert sink.logger.name == "src.policy.external.mcp.reference"
+    assert sink.logger.name == "vatuta.policy.external.mcp.reference"
 
 
 @pytest.mark.parametrize("mode,valid", [("text", True), ("prose", False)])
@@ -152,7 +153,7 @@ def test_unsafe_launch_configurations_rejected(
 
 def test_docker_execution_defaults_to_isolated_read_only_container(mcp_servers: dict[str, MCPContainerConfig]) -> None:
     """Docker arguments enforce the configured process and resource safeguards."""
-    from src.mcp.server import build_docker_mcp_params
+    from vatuta.mcp.server import build_docker_mcp_params
 
     config = mcp_servers["reference"]
     args = build_docker_mcp_params(config, config.image).args
@@ -326,7 +327,7 @@ def test_incomplete_evidence_is_rejected(
 
 def test_argument_bindings_preserve_null_and_omit_missing() -> None:
     """Absent optional parameters are omitted while explicit null remains present."""
-    from src.policy.evidence import _arguments
+    from vatuta.policy.evidence import _arguments
 
     evidence = EvidenceDeclaration.model_validate(
         {
@@ -417,3 +418,50 @@ def test_cleanup_failure_does_not_mask_failure_or_expose_diagnostics(
     asyncio.run(run())
     assert "cleanup failed" in caplog.text
     assert "private cleanup detail" not in caplog.text
+
+
+def test_http_mcp_launch_safeguards_and_httpx_unavailability() -> None:
+    """HTTP MCP servers enforce allowlist/URL safeguards and classify transport errors."""
+    import httpx
+
+    from vatuta.mcp.config import MCPHttpConfig
+    from vatuta.policy.launch_safeguards import check_launch_safeguards
+    from vatuta.policy.mcp_failures import is_unavailable
+
+    valid_http = MCPHttpConfig(name="remote", url="https://mcp.example.com/mcp", allowed_tools=["^reference_prs$"])
+    check_launch_safeguards(valid_http, "reference_prs")
+    with pytest.raises(EvidenceError, match="EVIDENCE_SERVER_NOT_ALLOWED"):
+        check_launch_safeguards(valid_http, "other_tool")
+
+    no_allowlist = MCPHttpConfig(name="open", url="http://127.0.0.1:8000/mcp", allowed_tools=None)
+    with pytest.raises(EvidenceError, match="allowed_tools"):
+        check_launch_safeguards(no_allowlist, "reference_prs")
+
+    assert is_unavailable(httpx.ConnectError("connection refused")) is True
+    assert is_unavailable(httpx.ReadTimeout("timed out")) is True
+
+
+def test_policy_execute_works_with_http_mcp_without_docker(
+    reference_control: ControlDefinition, policy_config: PolicyConfig
+) -> None:
+    """PolicyService.execute runs cleanly against an HTTP MCP server without invoking Docker."""
+    from vatuta.mcp.config import MCPHttpConfig
+    from vatuta.policy.models.policy_execute_request import PolicyExecuteRequest
+    from vatuta.policy.service import PolicyService
+
+    http_servers = {
+        "reference": MCPHttpConfig(
+            name="reference",
+            url="http://127.0.0.1:8080/mcp",
+            allowed_tools=["^reference_prs$", "^reference_issues$"],
+        )
+    }
+    service = PolicyService(policy_config, http_servers, server_factory=lambda cfg: FakeMCPServer(cfg))
+    request = PolicyExecuteRequest(
+        controls=[reference_control],
+        parameters={"repository": "example/project", "project": "EXAMPLE"},
+    )
+    result = asyncio.run(service.execute(request))
+    assert not result.errors
+    assert len(result.results[0].subjects) == 2
+    assert isinstance(FakeMCPServer.registry[0].config, MCPHttpConfig)

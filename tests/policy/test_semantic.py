@@ -7,9 +7,9 @@ from unittest.mock import patch
 import pytest
 from dspy import Prediction
 
-from src.policy.models.semantic_criterion import SemanticCriterion
-from src.policy.policy_error import PolicyError
-from src.policy.semantic import evaluate_semantic
+from vatuta.policy.models.semantic_criterion import SemanticCriterion
+from vatuta.policy.policy_error import PolicyError
+from vatuta.policy.semantic import evaluate_semantic
 
 
 def criterion(paths: list[str]) -> SemanticCriterion:
@@ -38,7 +38,7 @@ def test_projects_and_sanitizes_data_without_mutating_subject() -> None:
         assert "unused" not in str(kwargs["subject"])
         return Prediction(subject_ref_result=kwargs["subject_ref"], verdict=True)
 
-    with patch("src.policy.semantic.run_signature", side_effect=fake_runner) as runner:
+    with patch("vatuta.policy.semantic.run_signature", side_effect=fake_runner) as runner:
         assert evaluate_semantic(criterion(["/title", "/nested/a~1b/0"]), subject, {"policy": "policy text"}, None)
         assert runner.call_count == 1
     assert "<script>" in subject["title"]
@@ -46,7 +46,7 @@ def test_projects_and_sanitizes_data_without_mutating_subject() -> None:
 
 def test_missing_subject_path_is_structured_error_without_model_call() -> None:
     """Missing projections fail with subject and pointer details before invoking the model."""
-    with patch("src.policy.semantic.run_signature") as runner, pytest.raises(PolicyError) as exc:
+    with patch("vatuta.policy.semantic.run_signature") as runner, pytest.raises(PolicyError) as exc:
         evaluate_semantic(criterion(["/missing"]), {"id": "1"}, {}, None)
     error = exc.value.errors[0]
     assert (error.code, error.stage, error.subject_id) == ("MISSING_SUBJECT_PATH", "criterion", "1")
@@ -61,7 +61,7 @@ def test_invalid_model_response_is_rejected(verdict: Any, correlation: bool) -> 
     def fake_runner(lm: Any, signature: Any, **kwargs: Any) -> Prediction:
         return Prediction(subject_ref_result=kwargs["subject_ref"] if correlation else "wrong", verdict=verdict)
 
-    with patch("src.policy.semantic.run_signature", side_effect=fake_runner), pytest.raises(PolicyError):
+    with patch("vatuta.policy.semantic.run_signature", side_effect=fake_runner), pytest.raises(PolicyError):
         evaluate_semantic(criterion(["/title"]), {"id": "1", "title": "ok"}, {"policy": "p"}, None)
 
 
@@ -70,7 +70,7 @@ def test_provider_request_separates_instructions_and_projected_input() -> None:
     from dspy.utils import DummyLM
 
     lm = DummyLM([{"subject_ref_result": "subject-token", "verdict": True}])
-    with patch("src.policy.semantic.uuid.uuid4", return_value=SimpleNamespace(hex="token")):
+    with patch("vatuta.policy.semantic.uuid.uuid4", return_value=SimpleNamespace(hex="token")):
         assert evaluate_semantic(
             criterion(["/title"]),
             {"id": "1", "title": "outside data", "private": "not projected"},
@@ -89,13 +89,13 @@ def test_semantic_trace_masks_projected_external_text() -> None:
     """Provider inputs remain available to the model without exposing projected text in traces."""
     from dspy.utils import DummyLM
 
-    from src.policy.invocation_context import InvocationContext
+    from vatuta.policy.invocation_context import InvocationContext
 
     lm = DummyLM([{"subject_ref_result": "subject-token", "verdict": True}])
     ctx = InvocationContext("trace-id")
     with (
         ctx.stage("criterion") as stage,
-        patch("src.policy.semantic.uuid.uuid4", return_value=SimpleNamespace(hex="token")),
+        patch("vatuta.policy.semantic.uuid.uuid4", return_value=SimpleNamespace(hex="token")),
     ):
         assert evaluate_semantic(
             criterion(["/title"]), {"id": "1", "title": "private external text"}, {"policy": "p"}, lm, stage
@@ -113,7 +113,7 @@ def test_semantic_rejects_ambiguous_correlation_fields() -> None:
     def fake_runner(lm: Any, signature: Any, **kwargs: Any) -> Prediction:
         return Prediction(subject_ref=kwargs["subject_ref"], subject_ref_result=kwargs["subject_ref"], verdict=True)
 
-    with patch("src.policy.semantic.run_signature", side_effect=fake_runner), pytest.raises(PolicyError):
+    with patch("vatuta.policy.semantic.run_signature", side_effect=fake_runner), pytest.raises(PolicyError):
         evaluate_semantic(criterion(["/title"]), {"id": "1", "title": "ok"}, {"policy": "p"}, None)
 
 
@@ -123,5 +123,5 @@ def test_semantic_accepts_contract_correlation_field() -> None:
     def fake_runner(lm: Any, signature: Any, **kwargs: Any) -> Prediction:
         return Prediction(subject_ref=kwargs["subject_ref"], verdict=False)
 
-    with patch("src.policy.semantic.run_signature", side_effect=fake_runner):
+    with patch("vatuta.policy.semantic.run_signature", side_effect=fake_runner):
         assert not evaluate_semantic(criterion(["/title"]), {"id": "1", "title": "ok"}, {"policy": "p"}, None)

@@ -5,8 +5,8 @@ import asyncio
 import pytest
 from pydantic import ValidationError
 
-from src.mcp.config import MCPContainerConfig, is_forbidden_host_path
-from src.mcp.server import build_docker_mcp_params
+from vatuta.mcp.config import MCPContainerConfig, is_forbidden_host_path
+from vatuta.mcp.server import build_docker_mcp_params
 
 
 def test_is_forbidden_host_path_defaults() -> None:
@@ -105,7 +105,7 @@ def test_build_docker_mcp_params() -> None:
 
 def test_mcp_server_capabilities() -> None:
     """Test that MCPServer initializes with default ClientCapabilities."""
-    from src.mcp.server import ClientCapabilities, MCPServer
+    from vatuta.mcp.server import ClientCapabilities, MCPServer
 
     config = MCPContainerConfig(name="test-cap", image="mcp/test:latest")
     server = MCPServer(config)
@@ -115,7 +115,7 @@ def test_mcp_server_capabilities() -> None:
 
 def test_mcp_server_unstarted_methods() -> None:
     """Test that MCPServer methods raise RuntimeError if session is not started."""
-    from src.mcp.server import MCPServer
+    from vatuta.mcp.server import MCPServer
 
     config = MCPContainerConfig(name="test-unstarted", image="mcp/test:latest")
     server = MCPServer(config)
@@ -129,7 +129,7 @@ def test_mcp_server_unstarted_methods() -> None:
 
 def test_cleanup_existing_container_nonexistent() -> None:
     """Test that cleanup_existing_container handles non-existent containers safely."""
-    from src.mcp.server import cleanup_existing_container
+    from vatuta.mcp.server import cleanup_existing_container
 
     # Should not raise any exception if container doesn't exist
     cleanup_existing_container("vatuta-mcp-nonexistent-test-container")
@@ -137,7 +137,7 @@ def test_cleanup_existing_container_nonexistent() -> None:
 
 def test_is_item_allowed() -> None:
     """Test regex item whitelist helper function."""
-    from src.mcp.config import is_item_allowed
+    from vatuta.mcp.config import is_item_allowed
 
     # Allowed when whitelist is None
     assert is_item_allowed("echo", None) is True
@@ -174,7 +174,7 @@ def test_mcp_server_whitelist_enforcement() -> None:
     """Test that MCPServer blocks execution of unwhitelisted items."""
     from unittest.mock import MagicMock
 
-    from src.mcp.server import MCPServer
+    from vatuta.mcp.server import MCPServer
 
     config = MCPContainerConfig(
         name="test-whitelist-enforcement",
@@ -231,3 +231,111 @@ def test_build_docker_mcp_params_args_env_expansion(monkeypatch: pytest.MonkeyPa
     token_idx = args.index("--access-token")
     assert args[token_idx + 1] == "supersecret123"
     assert "${MY_SECRET_TOKEN}" not in args
+
+
+def test_mcp_http_config_validation_and_discriminator() -> None:
+    """MCPHttpConfig enforces HTTPS/loopback URLs, env-var-only secrets, and transport discrimination."""
+    from vatuta.mcp.config import MCPHttpConfig
+    from vatuta.models.config import VatutaConfig
+
+    loopback = MCPHttpConfig(name="local", url="http://127.0.0.1:8080/mcp", allowed_tools=["^search$"])
+    remote = MCPHttpConfig(
+        name="remote",
+        url="https://mcp.example.com/mcp",
+        bearer_token_env="MCP_TOKEN",
+        headers_from_env={"X-Tenant": "TENANT_ID"},
+        allowed_tools=["^search$"],
+    )
+    assert loopback.transport == "streamable_http" and remote.bearer_token_env == "MCP_TOKEN"
+
+    bad_urls = (
+        "http://mcp.example.com/mcp",
+        "https://user:pass@mcp.example.com/mcp",  # pragma: allowlist secret
+        "ftp://localhost/mcp",
+    )
+    for bad_url in bad_urls:
+        with pytest.raises(ValidationError):
+            MCPHttpConfig(name="bad", url=bad_url)
+
+    with pytest.raises(ValidationError):
+        MCPHttpConfig(name="bad-secret", url="https://mcp.example.com/mcp", bearer_token_env="ghp_literal_secret")
+    with pytest.raises(ValidationError):
+        MCPHttpConfig(name="bad-hdr", url="https://mcp.example.com/mcp", headers_from_env={"Authorization": "Bearer x"})
+    with pytest.raises(ValidationError):
+        MCPHttpConfig.model_validate({"name": "bad-extra", "url": "https://mcp.example.com/mcp", "headers": {}})
+
+    cfg = VatutaConfig.model_validate(
+        {
+            "mcp_servers": {
+                "docker_srv": {"image": "mcp/test:latest", "allowed_tools": ["^a$"]},
+                "http_srv": {
+                    "transport": "streamable_http",
+                    "url": "http://localhost:9000/mcp",
+                    "allowed_tools": ["^b$"],
+                },
+            }
+        }
+    )
+    assert isinstance(cfg.mcp_servers["docker_srv"], MCPContainerConfig)
+    assert isinstance(cfg.mcp_servers["http_srv"], MCPHttpConfig)
+
+
+def test_mcp_server_streamable_http_lifecycle_without_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MCPServer connects over streamable_http with env-resolved headers and never touches Docker."""
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, MagicMock
+
+    from vatuta.mcp.config import MCPHttpConfig
+    from vatuta.mcp.server import MCPServer
+
+    monkeypatch.setenv("HTTP_MCP_TOKEN", "tok-abc")
+    captured: dict[str, object] = {}
+
+    class FakeHttpClient:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    fake_http_client = FakeHttpClient()
+
+    def fake_create_http_client(**kwargs: object) -> FakeHttpClient:
+        captured["headers"] = kwargs.get("headers")
+        return fake_http_client
+
+    @asynccontextmanager
+    async def fake_streamable_http_client(url: str, *, http_client: object = None):  # type: ignore[no-untyped-def]
+        captured["url"] = url
+        yield (object(), object(), lambda: "sess-1")
+
+    fake_session = MagicMock()
+    fake_session.initialize = AsyncMock()
+    fake_session.list_tools = AsyncMock(return_value=MagicMock(tools=[]))
+
+    @asynccontextmanager
+    async def fake_client_session(read_stream: object, write_stream: object):  # type: ignore[no-untyped-def]
+        yield fake_session
+
+    monkeypatch.setattr("vatuta.mcp.server.create_mcp_http_client", fake_create_http_client)
+    monkeypatch.setattr("vatuta.mcp.server.streamable_http_client", fake_streamable_http_client)
+    monkeypatch.setattr("vatuta.mcp.server.ClientSession", fake_client_session)
+    monkeypatch.setattr(
+        "vatuta.mcp.server._docker_client", MagicMock(side_effect=AssertionError("Docker must not run"))
+    )
+
+    cfg = MCPHttpConfig(
+        name="http-ref",
+        url="http://localhost:8123/mcp",
+        bearer_token_env="HTTP_MCP_TOKEN",
+        allowed_tools=["^search$"],
+    )
+
+    async def run() -> None:
+        async with MCPServer(cfg) as srv:
+            await srv.list_tools()
+
+    asyncio.run(run())
+    assert captured["url"] == "http://localhost:8123/mcp"
+    assert captured["headers"] == {"Authorization": "Bearer tok-abc"}
+    assert fake_http_client.closed is True

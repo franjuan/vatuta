@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
-from src.models.documents import DocumentUnit
-from src.sources.jira_source import JiraCheckpoint, JiraConfig, JiraSource
+from vatuta.models.documents import DocumentUnit
+from vatuta.sources.jira_source import JiraCheckpoint, JiraConfig, JiraSource
 
 
 class TestJiraSource(unittest.TestCase):
@@ -29,7 +29,7 @@ class TestJiraSource(unittest.TestCase):
         self.secrets = {"jira_user": "user", "jira_api_token": "token"}
 
         # Mock JIRA client
-        self.mock_jira_patcher = patch("src.sources.jira_source.JIRA")
+        self.mock_jira_patcher = patch("vatuta.sources.jira_source.JIRA")
         self.mock_jira_cls = self.mock_jira_patcher.start()
         self.mock_jira = self.mock_jira_cls.return_value
 
@@ -229,7 +229,7 @@ class TestJiraSource(unittest.TestCase):
         # "Value with \r carriage return" -> "Value with   carriage return"
         self.assertIn("Value with   carriage return", data["Custom Text"])
 
-    @patch("src.sources.jira_source.gzip.open")
+    @patch("vatuta.sources.jira_source.gzip.open")
     def test_persistence(self, mock_gzip_open: MagicMock) -> None:
         # Enable caching
         test_config = self.jira_config.model_copy(update={"use_cached_data": True})
@@ -394,7 +394,7 @@ class TestJiraSource(unittest.TestCase):
         docs, chunks = source.collect_cached_documents_and_chunks(filters={"project_ids": ["OTHER"]})
         self.assertEqual(len(docs), 0)
 
-    @patch("src.sources.jira_source.JiraSource._get_embedding_model")
+    @patch("vatuta.sources.jira_source.JiraSource._get_embedding_model")
     def test_comment_chunking_strategies(self, mock_get_model: MagicMock) -> None:
         # Configuration for test
         test_config = self.jira_config.model_copy(

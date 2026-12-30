@@ -108,12 +108,22 @@ mcp_servers:
     # mounts:
     #   - ["/tmp/vatuta-mcp-data", "/workspace", "ro"]
 
+  # Example pre-running Streamable HTTP MCP server (no Docker socket required by the agent):
+  # github_http:
+  #   transport: streamable_http
+  #   url: "http://127.0.0.1:8080/mcp"   # https:// required for remote hosts; http:// loopback-only
+  #   bearer_token_env: GITHUB_MCP_TOKEN   # env var name only (never literal secrets)
+  #   allowed_tools:
+  #     - "^search_pull_requests$"
+  #     - "^list_commits$"
+
 # Policy validation engine (docs/policy-checker/design.md). All keys are optional; defaults are shown.
+# Note: `qdrant:` and `sources:` sections are optional for policy-only configs.
 # Each evidence tool must be explicitly listed by name under its configured MCP server.
-# The server must exist under `mcp_servers` with a digest-pinned image and an explicit `allowed_tools` list.
+# The server must exist under `mcp_servers` with an explicit `allowed_tools` list.
 policy:
-  controls_directory: data/controls        # nested <id>.yaml control files (override with --controls-dir)
-  trace_directory: logs/policy             # sanitized invocation traces (kept until deleted manually)
+  # controls_directory: null               # defaults to ./.vatuta/controls, ./data/controls (legacy), or ~/.local/share/vatuta/controls
+  # trace_directory: null                  # defaults to ./.vatuta/traces, ./logs/policy (legacy), or ~/.local/state/vatuta/traces
   # creation_backend: gemini               # llm_backends key for `create` (default: rag.generator_backend)
   # evaluation_backend: gemini             # llm_backends key for `check` and `mode: llm` criteria
   trial_attempts: 1                        # default live trial attempts at creation (0 = synthetic tests only)
@@ -123,7 +133,7 @@ policy:
   check_max_filter_queries: 3              # guided `check` search queries before confirmation is required
   check_max_output_bytes: 4096             # per-query output budget for guided `check`
   # redact_prompt_samples: true            # redact sensitive prompt/response samples in traces (default: true)
-  # compiled_prompts_dir: null             # override compiled DSPy prompts dir (default: src/policy/compiled/)
+  # compiled_prompts_dir: null             # override compiled DSPy prompts dir (default: built-in)
   # capture_eval_dir: null                 # opt-in directory for sanitized offline evaluation snapshots
   evidence_tools: {}
   # evidence_tools:

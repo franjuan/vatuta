@@ -7,16 +7,16 @@ from unittest.mock import AsyncMock, patch
 
 from dspy import Prediction
 
-from src.mcp.config import MCPContainerConfig
-from src.policy.config import PolicyConfig
-from src.policy.invocation_context import InvocationContext
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.error_detail import ErrorDetail
-from src.policy.models.policy_create_request import PolicyCreateRequest
-from src.policy.models.policy_create_result import PolicyCreateResult
-from src.policy.models.policy_execute_request import PolicyExecuteRequest
-from src.policy.service import PolicyService
 from tests.policy.fake_mcp_server import FakeMCPServer, completeness_prediction, draft_evidence, selection_prediction
+from vatuta.mcp.config import MCPContainerConfig
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.error_detail import ErrorDetail
+from vatuta.policy.models.policy_create_request import PolicyCreateRequest
+from vatuta.policy.models.policy_create_result import PolicyCreateResult
+from vatuta.policy.models.policy_execute_request import PolicyExecuteRequest
+from vatuta.policy.service import PolicyService
 
 
 def test_pre_execution_failure_is_recorded_in_trace(
@@ -76,7 +76,7 @@ def test_trace_write_failure_preserves_results(
     request = PolicyExecuteRequest(
         controls=[reference_control], parameters={"repository": "example/project", "project": "EXAMPLE"}
     )
-    with patch("src.policy.service.write_trace", side_effect=OSError("disk error")):
+    with patch("vatuta.policy.service.write_trace", side_effect=OSError("disk error")):
         result = asyncio.run(service.execute(request))
     assert result.results and result.errors[-1].code == "TRACE_WRITE_FAILED"
 
@@ -93,7 +93,7 @@ def test_outage_and_trace_failure_are_both_preserved(
     request = PolicyExecuteRequest(
         controls=[reference_control], parameters={"repository": "example/project", "project": "EXAMPLE"}
     )
-    with patch("src.policy.service.write_trace", side_effect=OSError("disk error")):
+    with patch("vatuta.policy.service.write_trace", side_effect=OSError("disk error")):
         result = asyncio.run(service.execute(request))
     assert [error.code for error in result.errors] == ["MCP_SERVER_UNAVAILABLE", "TRACE_WRITE_FAILED"]
 
@@ -138,8 +138,8 @@ def test_creation_trace_failure_releases_no_controls(
     ]
     service = PolicyService(policy_config, mcp_servers, lm_provider=lambda role: None, server_factory=FakeMCPServer)
     request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
-        with patch("src.policy.service.write_trace", side_effect=OSError("disk error")):
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions):
+        with patch("vatuta.policy.service.write_trace", side_effect=OSError("disk error")):
             result = asyncio.run(service.create(request))
     assert result.controls == [] and result.invocation_id
     assert result.errors[-1].code == "TRACE_WRITE_FAILED"
@@ -154,8 +154,8 @@ def test_creation_trace_failure_preserves_original_error(
     error = ErrorDetail(code="CREATION_FAILED", stage="construction", message="Creation failed.")
     failed = PolicyCreateResult(invocation_id=context.invocation_id, errors=[error])
     with (
-        patch("src.policy.service.create_controls", new=AsyncMock(return_value=failed)),
-        patch("src.policy.service.write_trace", side_effect=OSError("disk error")),
+        patch("vatuta.policy.service.create_controls", new=AsyncMock(return_value=failed)),
+        patch("vatuta.policy.service.write_trace", side_effect=OSError("disk error")),
     ):
         result = asyncio.run(service.create(PolicyCreateRequest(policy_text="A rule."), context))
     assert result.invocation_id == context.invocation_id and not result.controls
@@ -222,7 +222,7 @@ def test_successful_creation_writes_readable_trace(
     ]
     service = PolicyService(policy_config, mcp_servers, lm_provider=lambda role: None, server_factory=FakeMCPServer)
     request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions):
         result = asyncio.run(service.create(request))
     assert result.controls and not result.errors
     trace = service.read_trace(f"vatuta://traces/policy/construction/{result.invocation_id}")
@@ -266,8 +266,8 @@ def test_redact_prompt_samples_toggle_controls_sensitive_signature_redaction() -
     """Prompt sample redaction is enabled by default and can be disabled per invocation."""
     from dspy.utils.dummies import DummyLM
 
-    from src.policy.llm_runner import run_signature
-    from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
+    from vatuta.policy.llm_runner import run_signature
+    from vatuta.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
 
     lm = DummyLM([{"done": False, "query": "evidence.items.title"}])
     default_ctx = InvocationContext("redact-default", operation="construction")

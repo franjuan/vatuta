@@ -7,51 +7,57 @@ authors = [
 ]
 readme = "README.md"
 license = "Apache-2.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "dspy-ai>=3.3.0,<4.0.0",
+    "litellm>=1.96.2,<2.0.0",
+    "pydantic>=2.12.4,<3.0.0",
+    "typer>=0.34.0,<1.0.0",
+    "rich>=14.2.0,<15.0.0",
+    "prometheus-client>=0.23.1,<0.24.0",
+    "pyyaml>=6.0.3,<7.0.0",
+    "mcp>=1.28.1,<2.0.0",
+    "docker>=7.2.0,<8.0.0",
+    "json-schema-to-pydantic>=0.4.11,<0.5.0",
+    "jsonata-python==0.7.1",
+    "cel-python==0.5.0",
+    "jsonschema>=4.26.0,<5.0.0",
+    "google-re2>=1.1.20251105,<2.0.0",
+    "beautifulsoup4>=4.14.3,<5.0.0",
+]
+
+[project.optional-dependencies]
+rag = [
+    "jira>=3.10.5,<4.0.0",
+    "atlassian-python-api>=4.0.7,<5.0.0",
+    "langchain>=1.2.0,<2.0.0",
+    "langchain-aws>=1.1.1,<2.0.0",
+    "langchain-huggingface>=1.2.0,<2.0.0",
+    "langchain-text-splitters>=1.1.0,<2.0.0",
+    "qdrant-client>=1.16.2,<2.0.0",
+    "langchain-qdrant>=1.1.0,<2.0.0",
+    "sentence-transformers>=5.1.2,<6.0.0",
+    "spacy>=3.8.7,<4.0.0",
+    "slack-sdk>=3.37.0,<4.0.0",
+    "python-gitlab>=6.5.0,<7.0.0",
+    "anthropic>=0.71.0,<1.0.0",
+    "langgraph>=1.0.2,<2.0.0",
+    # Google
+    "google-api-python-client>=2.185.0,<3.0.0",
+    "google-auth-httplib2>=0.2.0,<0.3.0",
+    "google-auth-oauthlib>=1.2.2,<2.0.0",
+    "icalendar>=6.3.1,<7.0.0",
+    "markdownify>=1.2.2,<2.0.0",
+    "google-genai>=1.56.0,<2.0.0",
+    "langchain-google-genai>=4.1.2,<5.0.0",
+    "fastembed>=0.10,<0.11",
+]
 
 [tool.poetry]
-packages = [{include = "src"}]
-
-[tool.poetry.dependencies]
-python = ">=3.12,<3.14"
-jira = "^3.10.5"
-atlassian-python-api = "^4.0.7"
-langchain = "^1.2.0"
-langchain-aws = "^1.1.1"
-langchain-huggingface = "^1.2.0"
-langchain-text-splitters = "^1.1.0"
-qdrant-client = "^1.16.2"
-langchain-qdrant = "^1.1.0"
-sentence-transformers = "^5.1.2"
-spacy = "^3.8.7"
-slack-sdk = "^3.37.0"
-python-gitlab = "^6.5.0"
-dspy-ai = "^3.3.0"
-litellm = "^1.96.2"
-anthropic = "^0.71.0"
-langgraph = "^1.0.2"
-#Google
-google-api-python-client = "^2.185.0"
-google-auth-httplib2 = "^0.2.0"
-google-auth-oauthlib = "^1.2.2"
-icalendar = "^6.3.1"
-pydantic = "^2.12.4"
-markdownify = "^1.2.2"
-beautifulsoup4 = "^4.14.3"
-typer = "^0.20.0"
-rich = "^14.2.0"
-prometheus-client = "^0.23.1"
-pyyaml = "^6.0.3"
-pydocstyle = "^6.3.0"
-google-genai = "^1.56.0"
-langchain-google-genai = "^4.1.2"
-fastembed = "^0.10"
-mcp = "^1.28.1"
-docker = "^7.2.0"
-json-schema-to-pydantic = "^0.4.11"
-jsonata-python = "0.7.1"
-cel-python = "0.5.0"
-jsonschema = "^4.26.0"
-google-re2 = "^1.1.20251105"
+packages = [
+    {include = "vatuta", from = "src"},
+    {include = "vatuta-policy", from = "skills", to = "vatuta/_bundled_skills"},
+]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.3"
@@ -61,6 +67,7 @@ isort = "^7.0.0"
 mypy = "^1.18.2"
 pre-commit = "^4.4.0"
 ruff = "^0.14.7"
+pydocstyle = "^6.3.0"
 detect-secrets = "^1.5.0"
 bandit = "^1.9.2"
 pip-audit = "^2.9.0"
@@ -75,8 +82,7 @@ requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
 [project.scripts]
-vatuta = "src.client.client:app"
-bedrock = "pocs.bedrock_tool:main"
+vatuta = "vatuta.client.client:app"
 
 [tool.black]
 line-length = 120
@@ -103,10 +109,10 @@ exclude = '''
 profile = "black"
 line_length = 120
 skip_glob = ["pocs/*", "tests/*", ".specify/*", ".agents/*"]
-# Force 'mcp' PyPI package as third-party to prevent conflict with local 'src/mcp' directory shadowing
+# Force 'mcp' PyPI package as third-party to prevent conflict with local 'src/vatuta/mcp' directory shadowing
 known_third_party = ["mcp"]
 # Explicitly declare first-party root modules for consistent classification across tools
-known_first_party = ["src", "evals", "tests"]
+known_first_party = ["vatuta", "evals", "tests"]
 src_paths = ["src", "evals", "tests"]
 
 [tool.mypy]
@@ -180,5 +186,5 @@ ignore = ["B008", "C901", "E501"]
 
 [tool.ruff.lint.isort]
 # Align Ruff's import classification with isort for third-party and first-party modules
-known-first-party = ["src", "evals", "tests"]
+known-first-party = ["vatuta", "evals", "tests"]
 known-third-party = ["mcp"]

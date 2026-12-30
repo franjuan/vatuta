@@ -5,15 +5,17 @@
 
 ## Architecture Summary
 
-- **Stateless `PolicyService` (`src/policy/service.py`)**:
+- **Stateless `PolicyService` (`src/vatuta/policy/service.py`)**:
   - Uses JSON-serializable Pydantic v2 request/result models with `Field(description=...)`.
   - Ready 1:1 for future MCP tools (`policy_create`, `policy_execute`) and `resources/read` (`read_trace`).
   - Manages zero `.yaml` files, directories, or globs.
   - Note: MCP server transport (`vatuta policy serve`) is deferred.
-- **Client Layer (`src/client/policy.py`, `src/policy/files.py`, `src/policy/parameters.py`)**:
-  - Manages `<id>.yaml` control files (1 file per rule) in a nested directory tree under `policy.controls_directory`
-    (default `"data/controls"`, overridable via `--controls-dir` or `--output-dir`).
-  - Exposes 4 CLI subcommands (`vatuta policy query`, `create`, `execute`, `check`) and 3 Agent Skill scripts
+- **Client Layer (`src/vatuta/client/policy.py`, `src/vatuta/policy/files.py`, `src/vatuta/policy/parameters.py`)**:
+  - Manages `<id>.yaml` control files (1 file per rule) in a nested directory tree resolved across workspace
+    `./.vatuta/controls`, explicit `policy.controls_directory`, legacy `./data/controls`, or XDG
+    `~/.local/share/vatuta/controls` (overridable via `--controls-dir` or `--output-dir`).
+  - Exposes 4 CLI subcommands (`vatuta policy query`, `create`, `execute`, `check`), skill installation commands
+    (`vatuta skill list`, `vatuta skill install`), and 3 Agent Skill scripts
     (`skills/vatuta-policy/scripts/{query,create,execute}.py` with PEP 723 metadata) sharing the exact client handlers.
 
 ---
@@ -34,7 +36,7 @@ the strict `ControlDefinition` model.
 
 Strip scripts from external HTML in a copy of the projected input. Keep plain text as data and verify generated
 policy excerpts against the submitted policy text. Validate model outputs before authorizing any tool call. Compiled
-DSPy artifacts (`src/policy/compiled/` or `policy.compiled_prompts_dir`) must never embed raw external repository or
+DSPy artifacts (`src/vatuta/policy/compiled/` or `policy.compiled_prompts_dir`) must never embed raw external repository or
 issue text in `demos`, and each `llm_calls` trace entry records `call_id`, `prompt_version`, `demo_count`, and
 downstream `validation` outcomes.
 
@@ -325,19 +327,21 @@ It bypasses eager provider validation. `query` and deterministic `execute` work 
 
 ## 5. Agent Skill Contract (`skills/vatuta-policy/` — `https://agentskills.io/`)
 
-Run the scripts with `poetry run python <script_path>` from the Vatuta project with dependencies installed.
-`query.py` and `execute.py` accept all shared selectors listed in the [query input](#input-clientcontrolquery).
+Invoke `vatuta policy <query|create|execute> --format json` when installed on `$PATH`, or run the PEP 723 scripts via
+`uv run <script_path>` (declaring `vatuta` as their sole dependency).
+`query.py` and `execute.py` accept all shared selectors listed in the [query input](#input-clientcontrolquery), plus
+root options like `--config` forwarded before `policy`.
 `execute.py` accepts inline JSON or `@file.json` for `--parameters`.
 
-Implemented in this feature as a tracked skill directory at `skills/vatuta-policy/`:
+Implemented in this feature as a tracked skill directory at `skills/vatuta-policy/` (and bundled in the wheel for
+`vatuta skill install`):
 
 - **`skills/vatuta-policy/SKILL.md`**:
-  - YAML frontmatter: `name: vatuta-policy`, `description: ...`.
-  - Simple, schematic workflow instructions showing an AI agent how to search rules/parameters, create rules into nested
-    folders, and execute rules.
+  - YAML frontmatter: `name: vatuta-policy`, `description`, `compatibility`, `metadata`.
+  - Portable workflow instructions using installed `vatuta` CLI or `uv` with XDG and `./.vatuta/` workspace paths.
 - **`skills/vatuta-policy/scripts/` (3 Python Scripts with PEP 723 Metadata)**:
-  - Each script starts with `#!/usr/bin/env python3` and a PEP 723 `# /// script ... # ///` block, and calls the exact
-    same client handler in `src/client/policy.py` as `vatuta policy <query|create|execute> --format json`:
+  - Each script starts with `#!/usr/bin/env python3` and a PEP 723 `# /// script ... # ///` block declaring `vatuta`, and
+    calls the exact same client handler in `src/vatuta/client/policy.py` as `vatuta policy <query|create|execute> --format json`:
     1. `skills/vatuta-policy/scripts/query.py`:
        Accepts `--controls-dir`, `--control`, `--id`, `--glob`, metadata filter flags, `--projection`, and
        `--include-merged-parameters` / `--no-merged-parameters`.

@@ -10,6 +10,19 @@ All notable changes to the Vatuta project are documented in this file.
   `vatuta-policy` Agent Skill (`skills/vatuta-policy/`). Built on a stateless `PolicyService` contract with Pydantic v2
   models, atomic YAML persistence without overwrites, `ClientControlQuery` filtering and parameter merging, and a
   guided 2-step `vatuta policy check` flow.
+- **Standard Packaging & Lightweight Core**: Migrated to standard `src-layout` (`src/vatuta/...`) with PEP 621
+  dependency metadata, splitting heavy RAG/ingestion dependencies into optional `vatuta[rag]` extras while keeping
+  core CLI + Policy Checker lightweight (`uv tool install vatuta`, `pipx install vatuta`, `uvx vatuta`).
+- **Universal Skill Distribution**: Bundled `skills/vatuta-policy/` inside the wheel, added `vatuta skill list` and
+  `vatuta skill install`, updated skill scripts with PEP 723 `vatuta` dependencies, and added automated PyPI
+  publishing via `.github/workflows/release.yml` (OIDC Trusted Publishing).
+- **Cross-Session XDG & Workspace Storage**: Added `vatuta.utils.paths` supporting XDG defaults
+  (`~/.config/vatuta/`, `~/.local/share/vatuta/controls`, `~/.local/state/vatuta/traces`), strict-workspace
+  `./.vatuta/` mode (and `$VATUTA_HOME`), optional `0600` `secrets.env` loading, and backwards-compatible repo-local
+  fallback (`./config/vatuta.yaml`, `./data/controls`, `./logs/policy`).
+- **Pre-Running / Remote MCP Support (`streamable_http`)**: Added `MCPHttpConfig` (`transport: streamable_http`) with
+  HTTPS/loopback safeguards, env-var-only header/token references, and lazy `docker` imports so agents can execute
+  policies against already-running MCP servers without `/var/run/docker.sock`.
 - **Dual Evaluation Modes**: Support deterministic CEL criteria and correlated semantic LLM criteria
   (`SemanticCriterionSignature`) with JSON Pointer projection and HTML script stripping.
 - **Diagnostics & Observability**: Persist redacted construction and execution traces (`vatuta://traces/policy/...`)

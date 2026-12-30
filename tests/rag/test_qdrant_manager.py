@@ -13,15 +13,15 @@ from langchain_qdrant.qdrant import QdrantVectorStore
 from qdrant_client.models import CollectionDescription, CollectionsResponse
 from qdrant_client.qdrant_client import QdrantClient
 
-from src.models.config import QdrantConfig
-from src.models.documents import ChunkRecord, DocumentUnit
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import QdrantConfig
+from vatuta.models.documents import ChunkRecord, DocumentUnit
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 
 @pytest.fixture(autouse=True)
 def mock_sparse_embeddings() -> Iterator[MagicMock]:
     """Prevent sparse embedding model downloads during unit tests."""
-    with patch("src.rag.qdrant_manager.FastEmbedSparse") as mock:
+    with patch("vatuta.rag.qdrant_manager.FastEmbedSparse") as mock:
         yield mock
 
 
@@ -45,20 +45,20 @@ def mock_qdrant_config() -> QdrantConfig:
 
 @pytest.fixture
 def mock_qdrant_client() -> QdrantClient:
-    with patch("src.rag.qdrant_manager.QdrantClient") as mock:
+    with patch("vatuta.rag.qdrant_manager.QdrantClient") as mock:
         yield mock
 
 
 @pytest.fixture
 def mock_embedding_function() -> HuggingFaceEmbeddings:
-    with patch("src.rag.qdrant_manager.HuggingFaceEmbeddings") as mock:
+    with patch("vatuta.rag.qdrant_manager.HuggingFaceEmbeddings") as mock:
         mock.return_value = FakeEmbeddings()
         yield mock
 
 
 @pytest.fixture
 def mock_qdrant_vectorstore() -> QdrantVectorStore:
-    with patch("src.rag.qdrant_manager.QdrantVectorStore") as mock:
+    with patch("vatuta.rag.qdrant_manager.QdrantVectorStore") as mock:
         yield mock
 
 
@@ -304,7 +304,7 @@ def test_get_document_stats(manager: QdrantDocumentManager) -> None:
 
 def test_prefixed_embeddings_with_prefixes() -> None:
     """Test PrefixedEmbeddings prepends configured prefixes."""
-    from src.rag.qdrant_manager import PrefixedEmbeddings
+    from vatuta.rag.qdrant_manager import PrefixedEmbeddings
 
     mock_base = MagicMock(spec=Embeddings)
     mock_base.embed_documents.return_value = [[0.1]]
@@ -327,7 +327,7 @@ def test_prefixed_embeddings_with_prefixes() -> None:
 
 def test_prefixed_embeddings_without_prefixes() -> None:
     """Test PrefixedEmbeddings does not alter strings if no prefixes configured."""
-    from src.rag.qdrant_manager import PrefixedEmbeddings
+    from vatuta.rag.qdrant_manager import PrefixedEmbeddings
 
     mock_base = MagicMock(spec=Embeddings)
     mock_base.embed_documents.return_value = [[0.1]]

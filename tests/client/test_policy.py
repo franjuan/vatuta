@@ -9,15 +9,15 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from src.client.client import app
-from src.models.config import ConfigLoader
-from src.policy.files import save_controls
-from src.policy.models.client_control_query_result import ClientControlQueryResult
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.control_result import ControlResult
-from src.policy.models.error_detail import ErrorDetail
-from src.policy.models.policy_create_result import PolicyCreateResult
-from src.policy.models.policy_execute_result import PolicyExecuteResult
+from vatuta.client.client import app
+from vatuta.models.config import ConfigLoader
+from vatuta.policy.files import save_controls
+from vatuta.policy.models.client_control_query_result import ClientControlQueryResult
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.control_result import ControlResult
+from vatuta.policy.models.error_detail import ErrorDetail
+from vatuta.policy.models.policy_create_result import PolicyCreateResult
+from vatuta.policy.models.policy_execute_result import PolicyExecuteResult
 
 
 @pytest.fixture
@@ -31,13 +31,13 @@ def test_create_query_execute_and_read_trace(reference_control: ControlDefinitio
     """The CLI can create, discover and execute a control with readable traces for both operations."""
     from dspy import Prediction
 
-    from src.policy.service import PolicyService
     from tests.policy.fake_mcp_server import (
         FakeMCPServer,
         completeness_prediction,
         draft_evidence,
         selection_prediction,
     )
+    from vatuta.policy.service import PolicyService
 
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
     config.policy.trace_directory = str(tmp_path / "traces")
@@ -70,10 +70,10 @@ def test_create_query_execute_and_read_trace(reference_control: ControlDefinitio
     service = PolicyService(config.policy, config.mcp_servers, lambda role: None, FakeMCPServer)
     controls = tmp_path / "controls"
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy._service", return_value=service),
-        patch("src.policy.creation.run_signature", side_effect=predictions),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy._service", return_value=service),
+        patch("vatuta.policy.creation.run_signature", side_effect=predictions),
     ):
         runner = CliRunner()
         created = runner.invoke(
@@ -114,8 +114,8 @@ def test_check_selection_is_scoped_and_confirmed(reference_control: ControlDefin
     """Guided CLI selection stays within the requested file and persists a shared execution trace."""
     from dspy import Prediction
 
-    from src.policy.service import PolicyService
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.service import PolicyService
 
     save_controls([reference_control], tmp_path / "allowed")
     (tmp_path / "broken.yaml").write_text("invalid: [", encoding="utf-8")
@@ -129,10 +129,10 @@ def test_check_selection_is_scoped_and_confirmed(reference_control: ControlDefin
     config.policy.trace_directory = str(tmp_path / "traces")
     service = PolicyService(config.policy, config.mcp_servers, lambda role: None, FakeMCPServer)
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy._service", return_value=service),
-        patch("src.policy.agent.run_signature", side_effect=answers),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy._service", return_value=service),
+        patch("vatuta.policy.agent.run_signature", side_effect=answers),
     ):
         result = CliRunner().invoke(
             app, ["policy", "check", "Check this", "--controls-dir", str(tmp_path), "--control", path]
@@ -145,8 +145,8 @@ def test_check_selection_is_scoped_and_confirmed(reference_control: ControlDefin
 
 def test_execute_cli_persists_trace_on_server_outage(reference_control: ControlDefinition, tmp_path: Path) -> None:
     """A required-server outage returns a readable trace for the failed CLI invocation."""
-    from src.policy.service import PolicyService
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.service import PolicyService
 
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
     config.policy.trace_directory = str(tmp_path / "traces")
@@ -158,9 +158,9 @@ def test_execute_cli_persists_trace_on_server_outage(reference_control: ControlD
 
     service = PolicyService(config.policy, config.mcp_servers, server_factory=server)
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy._service", return_value=service),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy._service", return_value=service),
     ):
         result = CliRunner().invoke(
             app,
@@ -183,7 +183,7 @@ def test_execute_cli_preserves_completed_results_if_outage_and_trace_write_fail(
     reference_control: ControlDefinition, tmp_path: Path
 ) -> None:
     """A failed trace write preserves both the server outage and completed control results."""
-    from src.policy.service import PolicyService
+    from vatuta.policy.service import PolicyService
 
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
     save_controls([reference_control], tmp_path)
@@ -200,11 +200,11 @@ def test_execute_cli_preserves_completed_results_if_outage_and_trace_write_fail(
         )
 
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy._service", return_value=service),
-        patch("src.policy.service.execute_controls", side_effect=execute),
-        patch("src.policy.service.write_trace", side_effect=OSError("disk error")),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy._service", return_value=service),
+        patch("vatuta.policy.service.execute_controls", side_effect=execute),
+        patch("vatuta.policy.service.write_trace", side_effect=OSError("disk error")),
     ):
         result = CliRunner().invoke(app, ["policy", "execute", "--controls-dir", str(tmp_path)])
     payload = json.loads(result.stdout)
@@ -217,9 +217,9 @@ def test_policy_query_skips_provider_preflight(reference_control: ControlDefinit
     save_controls([reference_control], tmp_path)
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.client._run_preflight_validation") as preflight,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.client._run_preflight_validation") as preflight,
     ):
         result = CliRunner().invoke(app, ["policy", "query", "--controls-dir", str(tmp_path), "--format", "json"])
     assert result.exit_code == 0, result.output
@@ -231,10 +231,34 @@ def test_policy_query_skips_provider_preflight(reference_control: ControlDefinit
 def test_policy_query_reports_empty_selection(tmp_path: Path) -> None:
     """No matching controls produces a structured input error."""
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
-    with patch("src.client.client.ConfigLoader.load", return_value=config), patch("src.client.client.setup_logging"):
+    with (
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+    ):
         result = CliRunner().invoke(app, ["policy", "query", "--controls-dir", str(tmp_path), "--format", "json"])
     assert result.exit_code == 2
     assert json.loads(result.stdout)["errors"][0]["code"] == "NO_CONTROLS_MATCHED"
+
+
+def test_policy_query_runs_without_config_file_using_xdg_defaults(
+    reference_control: ControlDefinition, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Policy query succeeds with zero config files by resolving XDG controls directory."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    for key in ("VATUTA_CONFIG", "VATUTA_CONTROLS_DIR", "VATUTA_TRACE_DIR", "VATUTA_HOME"):
+        monkeypatch.delenv(key, raising=False)
+
+    controls_dir = tmp_path / "xdg-data" / "vatuta" / "controls"
+    save_controls([reference_control], controls_dir)
+    result = CliRunner().invoke(app, ["policy", "query", "--format", "json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["controls"][0]["id"] == reference_control.id
+    assert not (tmp_path / "data").exists()
+    assert not (tmp_path / "logs").exists()
 
 
 def test_policy_query_selectors_and_projection(reference_control: ControlDefinition, tmp_path: Path) -> None:
@@ -254,7 +278,10 @@ def test_policy_query_selectors_and_projection(reference_control: ControlDefinit
         "id",
         "--no-merged-parameters",
     ]
-    with patch("src.client.client.ConfigLoader.load", return_value=config), patch("src.client.client.setup_logging"):
+    with (
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+    ):
         result = CliRunner().invoke(app, arguments)
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -269,7 +296,10 @@ def test_query_reports_distinct_invocation_ids_even_on_invalid_options(tmp_path:
     import re
 
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
-    with patch("src.client.client.ConfigLoader.load", return_value=config), patch("src.client.client.setup_logging"):
+    with (
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+    ):
         runner = CliRunner()
         first = runner.invoke(app, ["policy", "query", "--controls-dir", str(tmp_path)])
         second = runner.invoke(app, ["policy", "query", "--unknown-option"])
@@ -287,9 +317,9 @@ def test_policy_create_does_not_write_on_service_failure(tmp_path: Path, code: s
         errors=[ErrorDetail(code=code, stage="construction", message="Creation failed.")],
     )
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.create = AsyncMock(return_value=failure)
         result = CliRunner().invoke(
@@ -310,9 +340,9 @@ def test_policy_create_rejects_invalid_files_before_model_use(tmp_path: Path, fi
         invocation_id="id", errors=[ErrorDetail(code="INVALID_POLICY_INPUT", stage="input", message="Invalid file.")]
     )
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.finalize_pre_creation.return_value = failure
         service.return_value.create = AsyncMock()
@@ -329,9 +359,9 @@ def test_policy_create_rejects_invalid_format_before_model_use() -> None:
         invocation_id="id", errors=[ErrorDetail(code="INVALID_POLICY_INPUT", stage="input", message="Invalid format.")]
     )
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.finalize_pre_creation.return_value = failure
         service.return_value.create = AsyncMock()
@@ -353,9 +383,9 @@ def test_policy_create_forwards_options_and_writes_nested_output(
     created = PolicyCreateResult(invocation_id="id", controls=[reference_control])
     source = ["--policy-text", "A policy rule."] if inline else ["--policy-file", str(path)]
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.create = AsyncMock(return_value=created)
         result = CliRunner().invoke(
@@ -400,9 +430,9 @@ def test_policy_execute_reads_parameter_file_and_preserves_outage(
         invocation_id="id", errors=[ErrorDetail(code="MCP_SERVER_UNAVAILABLE", stage="evidence", message="Unavailable")]
     )
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.execute = AsyncMock(return_value=failure)
         result = CliRunner().invoke(
@@ -434,10 +464,10 @@ def test_guided_check_persists_preexecution_failure(tmp_path: Path) -> None:
         errors=[ErrorDetail(code="CONTROL_SELECTION_INCOMPLETE", stage="check_rule_selection", message="Incomplete")],
     )
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
-        patch("src.client.policy.guided_check", new_callable=AsyncMock, return_value=failure),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
+        patch("vatuta.client.policy.guided_check", new_callable=AsyncMock, return_value=failure),
     ):
         service.return_value.finalize_pre_execution.return_value = failure
         result = CliRunner().invoke(
@@ -454,10 +484,10 @@ def test_missing_parameters_rejects_before_external_calls(reference_control: Con
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
     config.policy.trace_directory = str(tmp_path / "traces")
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.policy.evidence.MCPServer.start") as start,
-        patch("src.client.policy.LLMProviderManager") as provider,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.policy.evidence.MCPServer.start") as start,
+        patch("vatuta.client.policy.LLMProviderManager") as provider,
     ):
         result = CliRunner().invoke(
             app, ["policy", "execute", "--controls-dir", str(tmp_path / "controls"), "--format", "json"]
@@ -478,12 +508,12 @@ def test_policy_json_output_is_separate_from_logging(reference_control: ControlD
     config = ConfigLoader.load("tests/fixtures/policy/vatuta.yaml")
 
     async def execute(request: Any, context: Any) -> PolicyExecuteResult:
-        logging.getLogger("src.policy.evidence").info("safe policy status")
+        logging.getLogger("vatuta.policy.evidence").info("safe policy status")
         return PolicyExecuteResult(invocation_id=context.invocation_id)
 
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.execute.side_effect = execute
         result = CliRunner().invoke(app, ["policy", "execute", "--controls-dir", str(tmp_path), "--format", "json"])
@@ -521,10 +551,10 @@ def test_cli_outage_keeps_completed_results(reference_control: ControlDefinition
     if command == "execute":
         args += ["--parameters", '{"repository":"repo","project":"P"}']
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
-        patch("src.client.policy.guided_check", side_effect=guided),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
+        patch("vatuta.client.policy.guided_check", side_effect=guided),
     ):
         service.return_value.execute.side_effect = execute
         result = CliRunner().invoke(app, args)

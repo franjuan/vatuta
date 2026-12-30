@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 import pytest
 
-from src.policy.files import query_controls, save_controls
-from src.policy.models.client_control_query import ClientControlQuery
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.policy_error import PolicyError
+from vatuta.policy.files import query_controls, save_controls
+from vatuta.policy.models.client_control_query import ClientControlQuery
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.policy_error import PolicyError
 
 
 def test_save_writes_complete_valid_control(reference_control: ControlDefinition, tmp_path: Path) -> None:
@@ -37,7 +37,7 @@ def test_save_controls_prechecks_all_paths(reference_control: ControlDefinition,
 
 def test_partial_write_failure_lists_unsaved_paths(reference_control: ControlDefinition, tmp_path: Path) -> None:
     """Successful earlier files remain and all unwritten paths are reported."""
-    from src.policy.files import _write_one
+    from vatuta.policy.files import _write_one
 
     second = reference_control.model_copy(update={"id": "second-control"})
     third = reference_control.model_copy(update={"id": "third-control"})
@@ -47,7 +47,7 @@ def test_partial_write_failure_lists_unsaved_paths(reference_control: ControlDef
             raise OSError("disk full")
         _write_one(path, text)
 
-    with patch("src.policy.files._write_one", side_effect=write):
+    with patch("vatuta.policy.files._write_one", side_effect=write):
         with pytest.raises(PolicyError) as exc:
             save_controls([reference_control, second, third], tmp_path)
     assert (tmp_path / f"{reference_control.id}.yaml").exists()

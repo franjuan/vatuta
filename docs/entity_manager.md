@@ -6,9 +6,9 @@ facilitation of cross-reference, and identity resolution.
 
 ## 1. Core Architecture
 
-The system is implemented in the `src.entities` package.
+The system is implemented in the `vatuta.entities` package.
 
-### Models (`src/entities/models.py`)
+### Models (`src/vatuta/entities/models.py`)
 
 - **`Entity`**: Represents a unique, global user identity.
   - `global_id`: Unique UUID for the global entity.
@@ -21,7 +21,7 @@ The system is implemented in the `src.entities` package.
   - `source`: The source name (e.g., 'slack', 'jira').
   - `source_user_id`: The ID used by that source (e.g., Slack User ID `U12345`, Jira Account ID `557058...`).
 
-### EntityManager (`src/entities/manager.py`)
+### EntityManager (`src/vatuta/entities/manager.py`)
 
 The `EntityManager` class is the central entry point. It handles:
 
@@ -35,7 +35,8 @@ The `EntityManager` class is the central entry point. It handles:
 
 ## 2. Configuration
 
-The path to the entities storage file is configured in `config/vatuta.yaml`:
+The path to the entities storage file is configured in `~/.config/vatuta/config.yaml`
+(or repo-local `config/vatuta.yaml`):
 
 ```yaml
 entities_manager:
@@ -55,7 +56,7 @@ The `EntityManager` is injected into each Source instance. Sources use it to res
 - **Mentions**: Users mentioned within the content are scanned, resolved, and tagged on the specific chunk where the
   mention occurs.
 
-### Slack Integration (`src/sources/slack.py`)
+### Slack Integration (`src/vatuta/sources/slack.py`)
 
 - **Resolution**:
   - Uses the local Slack user cache (built from `users.list`) to hydrate User IDs (`U...`) into profiles (Email, Real Name).
@@ -64,7 +65,7 @@ The `EntityManager` is injected into each Source instance. Sources use it to res
   - Scans message text for `<@U.......>` patterns.
   - Resolves the mentioned ID to a global entity and tags the chunk.
 
-### Jira Integration (`src/sources/jira_source.py`)
+### Jira Integration (`src/vatuta/sources/jira_source.py`)
 
 - **Resolution**:
   - Uses the `accountId`, `displayName`, and `emailAddress` fields from Jira User objects.
@@ -76,7 +77,7 @@ The `EntityManager` is injected into each Source instance. Sources use it to res
   - Scans text for `[~accountid:...]` patterns (Jira Cloud format).
   - Resolves the account ID to a global entity and tags the chunk.
 
-### Confluence Integration (`src/sources/confluence.py`)
+### Confluence Integration (`src/vatuta/sources/confluence.py`)
 
 - **Resolution**:
   - Uses `accountId` and user details from page version history (`version.by`).

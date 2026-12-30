@@ -6,10 +6,10 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from src.mcp.config import MCPContainerConfig
-from src.policy.config import PolicyConfig
-from src.policy.models.control_definition import ControlDefinition
 from tests.policy.fake_mcp_server import FIXTURES, FakeMCPServer
+from vatuta.mcp.config import MCPContainerConfig
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.models.control_definition import ControlDefinition
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REFERENCE_CONTROL = REPO_ROOT / "specs" / "002-policy-checker" / "contracts" / "reference-control.yaml"

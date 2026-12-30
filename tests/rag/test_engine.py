@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from langchain_core.documents import Document
 
-from src.models.config import LLMBackendConfig, RagConfig
-from src.rag.engine import build_dspy_lm, build_graph, ensure_retriever
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import LLMBackendConfig, RagConfig
+from vatuta.rag.engine import build_dspy_lm, build_graph, ensure_retriever
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 
 def test_retriever_preserves_search_limit() -> None:
@@ -66,7 +66,7 @@ class TestEngineLM(unittest.TestCase):
             generator_backend="gemini_flash",
         )
 
-    @patch("src.rag.engine.LLMProviderManager")
+    @patch("vatuta.rag.engine.LLMProviderManager")
     def test_build_dspy_lm_delegates_to_provider_manager(self, mock_manager_cls: MagicMock) -> None:
         """Verify build_dspy_lm delegates instantiation to LLMProviderManager."""
         mock_instance = MagicMock()
@@ -80,7 +80,7 @@ class TestEngineLM(unittest.TestCase):
         mock_instance.get_dspy_lm.assert_called_once_with("gemini_flash", role="general")
         self.assertEqual(result, mock_lm)
 
-    @patch("src.rag.engine.LLMProviderManager")
+    @patch("vatuta.rag.engine.LLMProviderManager")
     def test_build_dspy_lm_with_role(self, mock_manager_cls: MagicMock) -> None:
         """Verify build_dspy_lm passes role parameter if provided."""
         mock_instance = MagicMock()
@@ -93,7 +93,7 @@ class TestEngineLM(unittest.TestCase):
         mock_instance.get_dspy_lm.assert_called_once_with("gemini_flash", role="router")
         self.assertEqual(result, mock_lm)
 
-    @patch("src.rag.engine.LLMProviderManager")
+    @patch("vatuta.rag.engine.LLMProviderManager")
     def test_distinct_models_per_role(self, mock_manager_cls: MagicMock) -> None:
         """Verify router and generator backends can resolve to different models and roles."""
         multi_config = RagConfig(

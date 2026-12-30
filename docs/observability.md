@@ -93,7 +93,8 @@ Vatuta captures standardized Prometheus metrics across all configured LLM provid
 
 ## Policy Engine & DSPy Signature Metrics
 
-The Policy Checker (`src/metrics/policy_metrics.py`) exports Prometheus metrics for control runs and per-signature
+The Policy Checker (`src/vatuta/metrics/policy_metrics.py`) exports Prometheus metrics for control runs and
+per-signature
 DSPy calls:
 
 - **`policy_control_runs_total`** (Counter) — Labels: `control_id`, `status`
@@ -121,9 +122,10 @@ DSPy calls:
 Vatuta uses Python's standard `logging` library configured via `logging.config.dictConfig`
 from YAML configuration files.
 
-### Configuration (`config/logging.yaml`)
+### Configuration (`config/logging.yaml` / `~/.config/vatuta/logging.yaml`)
 
-The default logging structure is defined in `config/logging.yaml`:
+The default logging structure is defined in `config/logging.yaml` (or `$XDG_CONFIG_HOME/vatuta/logging.yaml` when
+installed outside a repository checkout):
 
 ```yaml
 version: 1

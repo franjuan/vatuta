@@ -80,7 +80,8 @@ QDRANT_API_KEY=your_secure_random_key_here
 
 ### Application Config
 
-The application connects to Qdrant using settings in `config/vatuta.yaml`. Vatuta supports **Hybrid Search**,
+The application connects to Qdrant using settings in `~/.config/vatuta/config.yaml` (or repo-local
+`config/vatuta.yaml`). Vatuta supports **Hybrid Search**,
 combining Semantic Search (dense vectors) with Lexical Search (BM25 sparse vectors).
 
 ```yaml

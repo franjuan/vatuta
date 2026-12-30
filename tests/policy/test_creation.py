@@ -7,8 +7,9 @@ import dspy
 import pytest
 from dspy import Prediction
 
-from src.policy.config import PolicyConfig
-from src.policy.creation import (
+from tests.policy.fake_mcp_server import FakeMCPServer, completeness_prediction, draft_evidence, selection_prediction
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.creation import (
     _discover,
     bind_rule_evidence,
     collect_preliminary_parameters,
@@ -17,19 +18,18 @@ from src.policy.creation import (
     select_rule_tools,
     validate_synthetic_tests,
 )
-from src.policy.invocation_context import InvocationContext
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.policy_create_request import PolicyCreateRequest
-from src.policy.policy_error import PolicyError
-from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
-from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
-from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
-from src.policy.signatures.policy_parameters import PolicyParametersSignature
-from src.policy.signatures.rule_criterion import RuleCriterionSignature
-from src.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
-from src.policy.signatures.rule_selection import RuleSelectionSignature
-from src.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
-from tests.policy.fake_mcp_server import FakeMCPServer, completeness_prediction, draft_evidence, selection_prediction
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.policy_create_request import PolicyCreateRequest
+from vatuta.policy.policy_error import PolicyError
+from vatuta.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
+from vatuta.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
+from vatuta.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from vatuta.policy.signatures.policy_parameters import PolicyParametersSignature
+from vatuta.policy.signatures.rule_criterion import RuleCriterionSignature
+from vatuta.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
+from vatuta.policy.signatures.rule_selection import RuleSelectionSignature
+from vatuta.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
 
 
 def test_discovery_limits_queries_and_bounds_observations(policy_config: PolicyConfig) -> None:
@@ -38,7 +38,7 @@ def test_discovery_limits_queries_and_bounds_observations(policy_config: PolicyC
     policy_config.discovery_max_output_bytes = 32
     rule = {"id": "r", "description": "rule", "tags": [], "source": {}, "evidence": []}
     response = Prediction(done=False, query="evidence.payload")
-    with patch("src.policy.creation.run_signature", return_value=response) as model:
+    with patch("vatuta.policy.creation.run_signature", return_value=response) as model:
         observations = _discover(rule, {"payload": "x" * 200}, {}, InvocationContext(), policy_config, None)
     assert model.call_count == 2
     assert len(observations) == 2
@@ -50,7 +50,7 @@ def test_discovery_stops_when_model_confirms(policy_config: PolicyConfig) -> Non
     """Discovery does not perform further model queries after confirmation."""
     rule = {"id": "r", "description": "rule", "tags": [], "source": {}, "evidence": []}
     responses = [Prediction(done=False, query="evidence.missing"), Prediction(done=True)]
-    with patch("src.policy.creation.run_signature", side_effect=responses) as model:
+    with patch("vatuta.policy.creation.run_signature", side_effect=responses) as model:
         observations = _discover(rule, {}, {}, InvocationContext(), policy_config, None)
     assert model.call_count == 2
     assert len(observations) == 1
@@ -60,7 +60,7 @@ def test_discovery_sanitizes_external_html_before_model_observation(policy_confi
     """Projected evidence sent back to the model excludes executable script content."""
     rule = {"id": "r", "description": "rule", "tags": [], "source": {}, "evidence": []}
     responses = [Prediction(done=False, query="evidence.payload"), Prediction(done=True)]
-    with patch("src.policy.creation.run_signature", side_effect=responses) as model:
+    with patch("vatuta.policy.creation.run_signature", side_effect=responses) as model:
         _discover(
             rule, {"payload": "<p>Safe<script>secret()</script></p>"}, {}, InvocationContext(), policy_config, None
         )
@@ -125,7 +125,7 @@ def test_authoring_provider_separates_policy_from_instructions() -> None:
     """Policy text and caller context appear in the data message, not the engine instructions."""
     from dspy.utils import DummyLM
 
-    from src.policy.llm_runner import run_signature
+    from vatuta.policy.llm_runner import run_signature
 
     lm = DummyLM([{"rules": []}])
     run_signature(lm, PolicyDecompositionSignature, policy_text="untrusted policy text", construction_context="context")
@@ -154,7 +154,7 @@ def test_decomposition_assigns_stable_ids_and_verifies_excerpts() -> None:
             "inferred_tags": [],
         },
     ]
-    with patch("src.policy.creation.run_signature", return_value=Prediction(rules=rules)):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(rules=rules)):
         result = decompose_policy(request, InvocationContext("123"), None)
     assert [rule["id"] for rule in result] == ["release-ticket-approved", "release-review"]
     assert result[0]["tags"] == ["audit", "tickets"]
@@ -165,10 +165,10 @@ def test_decomposition_defaults_policy_id_and_rejects_duplicate_slugs() -> None:
     """An omitted policy ID uses the invocation ID; duplicate generated IDs fail the call."""
     request = PolicyCreateRequest(policy_text="A rule.")
     rule = {"rule_id": "A rule", "description": "A rule", "excerpt": "A rule.", "inferred_tags": []}
-    with patch("src.policy.creation.run_signature", return_value=Prediction(rules=[rule])):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(rules=[rule])):
         result = decompose_policy(request, InvocationContext("invocation-id"), None)
     assert result[0]["id"] == "invocation-id-a-rule"
-    with patch("src.policy.creation.run_signature", return_value=Prediction(rules=[rule, rule])):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(rules=[rule, rule])):
         with pytest.raises(PolicyError) as exc:
             decompose_policy(request, InvocationContext("invocation-id"), None)
     assert exc.value.errors[0].code == "DUPLICATE_CONTROL_ID"
@@ -184,7 +184,7 @@ def test_decomposition_defaults_policy_id_and_rejects_duplicate_slugs() -> None:
 def test_decomposition_fails_closed_on_empty_rules_or_invented_excerpts(rules: list[dict[str, Any]], code: str) -> None:
     """An empty decomposition or fabricated excerpt yields no constructed controls."""
     request = PolicyCreateRequest(policy_text="Actual policy.")
-    with patch("src.policy.creation.run_signature", return_value=Prediction(rules=rules)):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(rules=rules)):
         with pytest.raises(PolicyError) as exc:
             decompose_policy(request, InvocationContext("123"), None)
     assert exc.value.errors[0].code == code
@@ -199,7 +199,7 @@ def test_decomposition_accepts_whitespace_normalized_excerpt() -> None:
         "excerpt": "Every open PR must reference a Jira key.",
         "inferred_tags": [],
     }
-    with patch("src.policy.creation.run_signature", return_value=Prediction(rules=[rule])):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(rules=[rule])):
         result = decompose_policy(request, InvocationContext("123"), None)
     assert len(result) == 1
 
@@ -224,7 +224,7 @@ def test_preliminary_parameters_accepts_extra_candidates(
     params = dict(reference_control_dict["parameters"])
     params["unused_hint"] = {"description": "Unused", "value_schema": {"type": "string"}}
     request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", return_value=Prediction(parameters=params)):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(parameters=params)):
         catalog = collect_preliminary_parameters(request, InvocationContext("123"), policy_config, None)
     assert "unused_hint" in catalog
 
@@ -237,10 +237,10 @@ def test_bind_rule_evidence_rejects_changes_to_shared_parameter(
     conflict = {"repository": {"description": "repo", "value_schema": {"type": "number"}}}
     selected = [("reference", "reference_prs"), ("reference", "reference_issues")]
     request = PolicyCreateRequest(policy_text="policy", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", return_value=Prediction(parameters=first)):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(parameters=first)):
         catalog = collect_preliminary_parameters(request, InvocationContext("123"), policy_config, None)
     with patch(
-        "src.policy.creation.run_signature",
+        "vatuta.policy.creation.run_signature",
         return_value=Prediction(new_parameters=conflict, evidence=draft_evidence(reference_control_dict)),
     ):
         with pytest.raises(PolicyError) as exc:
@@ -261,14 +261,14 @@ def test_select_rule_tools_rejects_empty_or_non_allowlisted_tool(
     policy_config: PolicyConfig, mcp_servers: dict[str, Any]
 ) -> None:
     """Tool selection rejects empty lists and tools missing from the allowlist."""
-    with patch("src.policy.creation.run_signature", return_value=Prediction(selected_tools=[])):
+    with patch("vatuta.policy.creation.run_signature", return_value=Prediction(selected_tools=[])):
         with pytest.raises(PolicyError) as exc:
             select_rule_tools({"id": "first"}, policy_config.evidence_tools, InvocationContext("123"), None)
     assert exc.value.errors[0].code == "INVALID_DECLARATION"
 
     mcp_servers["reference"].allowed_tools = []
     with patch(
-        "src.policy.creation.run_signature",
+        "vatuta.policy.creation.run_signature",
         return_value=Prediction(selected_tools=[{"server": "reference", "tool": "reference_prs"}]),
     ):
         with pytest.raises(PolicyError) as exc:
@@ -282,7 +282,7 @@ def test_creation_reports_missing_trial_values_without_calling_tools(
     """Missing trial values for evidence parameters fail before call_tool is invoked."""
     import asyncio
 
-    from src.policy.evidence import EvidenceCollector
+    from vatuta.policy.evidence import EvidenceCollector
 
     control = reference_control_dict
     params = dict(control["parameters"])
@@ -308,7 +308,7 @@ def test_creation_reports_missing_trial_values_without_calling_tools(
     def factory() -> EvidenceCollector:
         return EvidenceCollector(policy_config, mcp_servers, FakeMCPServer)
 
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions):
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, factory, None))
     assert not result.controls
     assert {error.code for error in result.errors} == {"MISSING_CONSTRUCTION_CONTEXT"}
@@ -371,7 +371,7 @@ def test_creation_without_trials_validates_and_returns_complete_control(
     def no_collector() -> Any:
         raise AssertionError("No MCP connection should be created")
 
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions):
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, no_collector, None))
     if not valid_expression:
         assert not result.controls and result.errors[0].code == "SYNTHETIC_TEST_FAILED"
@@ -418,7 +418,7 @@ def test_multi_rule_creation_is_atomic(
         criterion if second_valid else invalid,
     ]
     request = PolicyCreateRequest(policy_text=excerpt, policy_id="reference", trial_attempts=0)
-    with patch("src.policy.creation.run_signature", side_effect=predictions):
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions):
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, lambda: None, None))
     if second_valid:
         assert not result.errors and {item.id for item in result.controls} == {"reference-first", "reference-second"}
@@ -436,9 +436,9 @@ def test_creation_with_live_trial_uses_fake_evidence(
     """A live trial validates the generated selection and criterion using read-only evidence."""
     import asyncio
 
-    from src.policy.evidence import EvidenceCollector
-    from src.policy.trace import build_trace
     from tests.policy.fake_mcp_server import reference_payloads
+    from vatuta.policy.evidence import EvidenceCollector
+    from vatuta.policy.trace import build_trace
 
     control = reference_control_dict
     control["evidence"][0]["trace_redact_paths"] = ["/items/0/url"]
@@ -474,7 +474,7 @@ def test_creation_with_live_trial_uses_fake_evidence(
     ctx = InvocationContext("123")
     mcp_servers["unused"] = mcp_servers["reference"].model_copy(update={"name": "unused"})
     policy_config.evidence_tools["unused"] = ["reference_prs"]
-    with patch("src.policy.creation.run_signature", side_effect=predictions) as model:
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions) as model:
         result = asyncio.run(create_controls(request, ctx, policy_config, factory, None, mcp_servers))
     if authoring_succeeds:
         assert not result.errors and result.controls[0].creation_check.trial == "passed"
@@ -501,8 +501,8 @@ def test_creation_semantic_trials_use_only_declared_subject_projection(
     """Synthetic and live semantic tests receive only the declared projected field."""
     import asyncio
 
-    from src.policy.evidence import EvidenceCollector
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.evidence import EvidenceCollector
 
     control = reference_control_dict
     criterion_data = {
@@ -551,8 +551,8 @@ def test_creation_semantic_trials_use_only_declared_subject_projection(
         policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=attempts
     )
     with (
-        patch("src.policy.creation.run_signature", side_effect=predictions),
-        patch("src.policy.semantic.run_signature", side_effect=semantic),
+        patch("vatuta.policy.creation.run_signature", side_effect=predictions),
+        patch("vatuta.policy.semantic.run_signature", side_effect=semantic),
     ):
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, collector, None))
     assert result.controls and not result.errors
@@ -566,8 +566,8 @@ def test_creation_stops_retrying_after_required_server_outage(
     """An unavailable required server stops discovery and repair without releasing controls."""
     import asyncio
 
-    from src.policy.evidence import EvidenceCollector
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.evidence import EvidenceCollector
 
     control = reference_control_dict
     predictions = [
@@ -593,7 +593,7 @@ def test_creation_stops_retrying_after_required_server_outage(
     def collector() -> EvidenceCollector:
         return EvidenceCollector(policy_config, mcp_servers, server)
 
-    with patch("src.policy.creation.run_signature", side_effect=predictions) as model:
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions) as model:
         result = asyncio.run(create_controls(request, InvocationContext("123"), policy_config, collector, None))
     assert not result.controls and result.errors[0].code == "MCP_SERVER_UNAVAILABLE"
     assert model.call_count == 4
@@ -605,7 +605,7 @@ def test_creation_model_failure_returns_structured_error(policy_config: PolicyCo
 
     request = PolicyCreateRequest(policy_text="A policy.", trial_attempts=0)
     ctx = InvocationContext("123")
-    with patch("src.policy.creation.run_signature", side_effect=RuntimeError("sensitive provider detail")):
+    with patch("vatuta.policy.creation.run_signature", side_effect=RuntimeError("sensitive provider detail")):
         result = asyncio.run(create_controls(request, ctx, policy_config, lambda: None, None))
     assert result.controls == [] and result.invocation_id == "123"
     assert result.errors[0].code == "CREATION_FAILED"
@@ -620,8 +620,8 @@ def test_failed_trial_retries_parameter_stage_and_reuses_evidence(
     import asyncio
     import copy
 
-    from src.policy.evidence import EvidenceCollector
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.evidence import EvidenceCollector
 
     control = reference_control_dict
     bad_tests = copy.deepcopy(control["test_cases"]["criterion_tests"])
@@ -664,7 +664,7 @@ def test_failed_trial_retries_parameter_stage_and_reuses_evidence(
         return EvidenceCollector(policy_config, mcp_servers, FakeMCPServer)
 
     ctx = InvocationContext("123")
-    with patch("src.policy.creation.run_signature", side_effect=predictions) as runner:
+    with patch("vatuta.policy.creation.run_signature", side_effect=predictions) as runner:
         result = asyncio.run(create_controls(request, ctx, policy_config, factory, None))
     assert len(result.controls) == 1 and not result.errors
     assert FakeMCPServer.total_calls() == 2
@@ -676,7 +676,7 @@ def test_failed_trial_retries_parameter_stage_and_reuses_evidence(
 
 def test_referenced_parameters_keeps_jsonata_aliases() -> None:
     """Parameter pruning retains parameters accessed via JSONata `$alias := parameters` bindings."""
-    from src.policy.authoring_verifier import referenced_control_parameters as _referenced_control_parameters
+    from vatuta.policy.authoring_verifier import referenced_control_parameters as _referenced_control_parameters
 
     selection = "($params := parameters; evidence.items[state = $params.target_state])"
     referenced = _referenced_control_parameters([], selection, {})
@@ -690,8 +690,8 @@ def test_stage_local_authoring_self_repair_uses_feedback_without_rerunning_prior
     import asyncio
     import copy
 
-    from src.policy.evidence import EvidenceCollector
     from tests.policy.fake_mcp_server import FakeMCPServer
+    from vatuta.policy.evidence import EvidenceCollector
 
     policy_config.authoring_max_retries = 2
     control = reference_control_dict
@@ -742,7 +742,7 @@ def test_stage_local_authoring_self_repair_uses_feedback_without_rerunning_prior
 
     request = PolicyCreateRequest(policy_text=control["source"]["excerpt"], policy_id="reference", trial_attempts=1)
     ctx = InvocationContext("local-repair-1")
-    with patch("src.policy.creation.run_signature", side_effect=fake_run):
+    with patch("vatuta.policy.creation.run_signature", side_effect=fake_run):
         result = asyncio.run(
             create_controls(
                 request,
@@ -765,9 +765,9 @@ def test_stage_local_authoring_self_repair_uses_feedback_without_rerunning_prior
 
 def test_verify_completeness_attempt_handles_list_payloads() -> None:
     """List-shaped live evidence payloads format a safe shape diagnostic instead of raising TypeError."""
-    from src.policy.authoring_verifier import verify_completeness_attempt
-    from src.policy.evidence_sample import EvidenceSample
-    from src.policy.models.evidence_draft import EvidenceDraft
+    from vatuta.policy.authoring_verifier import verify_completeness_attempt
+    from vatuta.policy.evidence_sample import EvidenceSample
+    from vatuta.policy.models.evidence_draft import EvidenceDraft
 
     drafts = [EvidenceDraft(name="commits", server="github", tool="list_commits", arguments={})]
     checks = {"commits": {"complete_when": "$type(data) = 'object'"}}
@@ -795,3 +795,63 @@ def test_verify_completeness_attempt_handles_list_payloads() -> None:
     }
     decls, code, detail = verify_completeness_attempt(drafts, checks, tests, samples)
     assert decls is None and code == "EVIDENCE_INCOMPLETE" and "$type(data)='array'" in (detail or "")
+
+
+def test_verify_completeness_rejects_hardcoded_construction_values() -> None:
+    """Completeness verification rejects trial construction_value literals embedded in complete_when."""
+    from vatuta.policy.authoring_verifier import verify_completeness_attempt
+    from vatuta.policy.models.evidence_draft import EvidenceDraft
+
+    drafts = [
+        EvidenceDraft.model_validate(
+            {
+                "name": "issues",
+                "server": "jira",
+                "tool": "jira_search",
+                "arguments": {"jql": {"template": "project = {jira_project} AND state = {state}"}},
+            }
+        )
+    ]
+    parameters = {
+        "jira_project": {
+            "description": "Project key",
+            "required": True,
+            "value_schema": {"type": "string", "pattern": "^[A-Z]+$"},
+            "construction_value": "PAY",
+        },
+        "state": {
+            "description": "Fixed state",
+            "required": True,
+            "value_schema": {"type": "string", "enum": ["open"]},
+            "construction_value": "open",
+        },
+    }
+    tests = [
+        {
+            "description": "ok",
+            "evidence": "issues",
+            "context": {"data": {"issues": []}, "arguments": {"jql": "project = PAY AND state = open"}, "response": {}},
+            "expected_complete": True,
+        },
+        {
+            "description": "fail",
+            "evidence": "issues",
+            "context": {"data": {}, "arguments": {"jql": "project = PAY AND state = open"}, "response": {}},
+            "expected_complete": False,
+        },
+    ]
+    leaky_checks = {
+        "issues": {
+            "complete_when": '$type(data.issues) = "array" and $contains(arguments.jql, "project = PAY")',
+        }
+    }
+    decls, code, detail = verify_completeness_attempt(drafts, leaky_checks, tests, parameters=parameters)
+    assert decls is None and code == "INVALID_CONTROL" and "PAY" in (detail or "")
+
+    clean_checks = {
+        "issues": {
+            "complete_when": '$type(data.issues) = "array" and $contains(arguments.jql, "state = open")',
+        }
+    }
+    ok_decls, ok_code, ok_detail = verify_completeness_attempt(drafts, clean_checks, tests, parameters=parameters)
+    assert ok_decls is not None and ok_code is None and ok_detail is None

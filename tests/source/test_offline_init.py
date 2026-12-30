@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 import pytest
 
-from src.sources.confluence import ConfluenceConfig, ConfluenceSource
-from src.sources.jira_source import JiraConfig, JiraSource
+from vatuta.sources.confluence import ConfluenceConfig, ConfluenceSource
+from vatuta.sources.jira_source import JiraConfig, JiraSource
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def mock_confluence_config() -> ConfluenceConfig:
 
 
 def test_jira_offline_init(mock_jira_config: JiraConfig) -> None:
-    with patch("src.sources.jira_source.JIRA") as MockJira:
+    with patch("vatuta.sources.jira_source.JIRA") as MockJira:
         mock_client = MockJira.return_value
 
         # Configure search to return empty issues so loop terminates
@@ -56,7 +56,7 @@ def test_jira_offline_init(mock_jira_config: JiraConfig) -> None:
 
 
 def test_jira_cached_no_validation(mock_jira_config: JiraConfig) -> None:
-    with patch("src.sources.jira_source.JIRA") as MockJira:
+    with patch("vatuta.sources.jira_source.JIRA") as MockJira:
         mock_client = MockJira.return_value
         source = JiraSource(
             mock_jira_config, secrets={"jira_user": "u", "jira_api_token": "t"}, storage_path=tempfile.gettempdir()
@@ -68,7 +68,7 @@ def test_jira_cached_no_validation(mock_jira_config: JiraConfig) -> None:
 
 
 def test_confluence_offline_init(mock_confluence_config: ConfluenceConfig) -> None:
-    with patch("src.sources.confluence.Confluence") as MockConf:
+    with patch("vatuta.sources.confluence.Confluence") as MockConf:
         mock_client = MockConf.return_value
 
         # Configure get to return empty results to break loop
@@ -91,7 +91,7 @@ def test_confluence_offline_init(mock_confluence_config: ConfluenceConfig) -> No
 
 
 def test_confluence_cached_no_validation(mock_confluence_config: ConfluenceConfig) -> None:
-    with patch("src.sources.confluence.Confluence") as MockConf:
+    with patch("vatuta.sources.confluence.Confluence") as MockConf:
         mock_client = MockConf.return_value
         source = ConfluenceSource(
             mock_confluence_config,

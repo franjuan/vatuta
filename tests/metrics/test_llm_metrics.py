@@ -6,7 +6,7 @@ from typing import Dict
 
 import prometheus_client
 
-from src.metrics.llm_metrics import (
+from vatuta.metrics.llm_metrics import (
     VatutaMetricsLogger,
     _calculate_latency,
     _extract_call_metadata,

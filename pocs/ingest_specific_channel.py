@@ -14,9 +14,9 @@ sys.path.append(str(project_root))
 # Load env
 load_dotenv(project_root / ".env")
 
-from src.sources.slack import SlackSource, SlackConfig, SlackCheckpoint
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.sources.slack import SlackSource, SlackConfig, SlackCheckpoint
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)

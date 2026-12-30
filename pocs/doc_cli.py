@@ -12,8 +12,8 @@ from pocs.gitlab_importer import GitLabImporter
 from pocs.jira_importer import JIRAImporter
 from pocs.slack_importer import SlackImporter
 from pocs.tools_example import main as tools_main
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 
 def import_jira_tickets(args):

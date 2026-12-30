@@ -3,7 +3,7 @@
 **Updated**: 2026-12-29
 **Status**: Core implementation integrated and verified with hermetic tests
 **Specification**: [Functional requirements](../../specs/002-policy-checker/spec.md)
-**Decision**: [ADR-019: Stateless policy service and LLM flows](adr-019-file-based-policy-operations.md)
+**Decision**: [ADR-019](adr-019-file-based-policy-operations.md), [ADR-021](adr-021-xdg-paths-packaging-and-http-mcp.md)
 **Vocabulary**: [Glossary](glossary.md)
 **Implementation plan**: [plan.md](../../specs/002-policy-checker/plan.md)
 
@@ -143,8 +143,9 @@ from this increment.
        `construction_value` (reporting `MISSING_CONSTRUCTION_CONTEXT` without calling `call_tool`). Fetch declared
        evidence once in memory (cached by `(server, tool, resolved_arguments)`) and run bounded exploratory JSONata
        projections (`policy.discovery_max_queries`, default `5`; `policy.discovery_max_output_bytes`, default `4096`).
-     - Author `complete_when`, trace paths, `selection`, `criterion`, and mandatory embedded unit tests; each authoring
-       stage runs a stage-local compiler, schema, synthetic-test, and live-sample verification loop up to
+     - Author `complete_when` (parameter-agnostic over `{data, arguments, response}`, never hardcoding
+       `construction_value` literals), trace paths, `selection`, `criterion`, and mandatory embedded unit tests; each
+       authoring stage runs a stage-local compiler, schema, synthetic-test, and live-sample verification loop up to
        `policy.authoring_max_retries` (default `2`) passing `feedback` in-place without restarting earlier stages.
    - **3.4. Full-Context Bounded Repair**: When `trial_attempts > 1` and Step 3 fails (exhausting stage-local retries),
      discard tentative catalog additions and retry the rule from 3.1 carrying feedback and cached metadata/evidence.
@@ -211,10 +212,12 @@ Creation and execution introduce no additional trace field in their requests or 
 to CLI and `PolicyService` invocation IDs; `policy_id` and local file paths are not used for URI resolution.
 
 `PolicyService.read_trace(uri)` (which maps directly to future MCP `resources/read` and `resources/templates/list`)
-reads sanitized InvocationTrace JSON (`application/json`) from `policy.trace_directory` (`logs/policy`). By default,
+reads sanitized InvocationTrace JSON (`application/json`) from `policy.trace_directory` (defaulting to `./.vatuta/traces`,
+legacy `./logs/policy`, or `~/.local/state/vatuta/traces`). By default,
 `policy.redact_prompt_samples` (`true`) redacts sensitive prompt/response samples in `llm_calls` (set to `false` for
 local debugging; credentials and tokens remain redacted). Each `llm_calls` entry also records `call_id`,
-`prompt_version` (resolved via `PolicyProgramRegistry` from `src/policy/compiled/` or `policy.compiled_prompts_dir`),
+`prompt_version` (resolved via `PolicyProgramRegistry` from `src/vatuta/policy/compiled/` or
+`policy.compiled_prompts_dir`),
 `demo_count`, and downstream `validation` outcomes; opt-in `policy.capture_eval_dir` saves sanitized evaluation
 snapshots for offline GEPA optimization ([ADR-020](adr-020-dspy-prompt-optimization.md)). Reads use
 existing permissions without model calls, source access, or reevaluation. Unknown, missing, deleted, malformed, or
@@ -340,5 +343,5 @@ and `test_cases`), parameter/default presence, client-side YAML saving and filte
 [Design inputs](../../specs/002-policy-checker/design-inputs.md) tracks resolved decisions and implementation
 qualification. [Quickstart](../../specs/002-policy-checker/quickstart.md) covers local CLI and Agent Skill acceptance,
 including scoped search and guided selection. [Demo plan](../../specs/002-policy-checker/demo-plan.md) provides the
-configuration template and temporary GitHub/Jira blog showcase under `pocs/policy_demo/`, outside `src/` and CI.
+configuration template and temporary GitHub/Jira blog showcase under `pocs/policy_demo/`, outside `src/vatuta/` and CI.
 Generate tasks with `/speckit-tasks`.

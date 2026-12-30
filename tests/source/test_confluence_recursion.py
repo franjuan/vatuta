@@ -1,6 +1,6 @@
 import tempfile
 
-from src.sources.confluence import ConfluenceConfig, ConfluenceSource
+from vatuta.sources.confluence import ConfluenceConfig, ConfluenceSource
 
 
 def test_confluence_recursion_fix() -> None:

@@ -34,19 +34,20 @@ evidence:
       literal: description,issuetype,priority,status
     limit:
       literal: 50
-  complete_when: '($jql := arguments.jql; $issues := data.issues; $scope_ok := $type($jql)
-    = "string" and $contains($jql, "project = PAY") and $contains($jql, "issuetype
-    = Bug") and $contains($jql, "priority = Highest") and $contains($jql, "status
-    = Done") and $contains($jql, "description is EMPTY") and $contains($jql, "description
-    !~") and $contains($jql, "Postmortem"); $fields_ok := $type(arguments.fields)
-    = "string" and $contains(arguments.fields, "description") and $contains(arguments.fields,
-    "issuetype") and $contains(arguments.fields, "priority") and $contains(arguments.fields,
-    "status"); $pagination_ok := $exists(data.total) and $type(data.total) = "number"
-    and data.total >= 0 ? $count($issues) = data.total : ($exists(arguments.limit)
-    and $type(arguments.limit) = "number" ? $count($issues) < arguments.limit : ($exists(data.max_results)
-    and $type(data.max_results) = "number" and $count($issues) < data.max_results));
-    $type(data) = "object" and $type($issues) = "array" and $scope_ok and $fields_ok
-    and $pagination_ok and $not($exists(response.isError) and response.isError = true))'
+  complete_when: '($jql := arguments.jql; $issues := data.issues; $project := $substringBefore($substringAfter($jql,
+    "project = "), " "); $scope_ok := $type($jql) = "string" and $contains($jql,
+    "project = ") and $project != "" and $contains($jql, "issuetype = Bug") and $contains($jql,
+    "priority = Highest") and $contains($jql, "status = Done") and $contains($jql,
+    "description is EMPTY") and $contains($jql, "description !~") and $contains($jql,
+    "Postmortem"); $fields_ok := $type(arguments.fields) = "string" and $contains(arguments.fields,
+    "description") and $contains(arguments.fields, "issuetype") and $contains(arguments.fields,
+    "priority") and $contains(arguments.fields, "status"); $pagination_ok := $exists(data.total)
+    and $type(data.total) = "number" and data.total >= 0 ? $count($issues) = data.total
+    : ($exists(arguments.limit) and $type(arguments.limit) = "number" ? $count($issues)
+    < arguments.limit : ($exists(data.max_results) and $type(data.max_results) = "number"
+    and $count($issues) < data.max_results)); $type(data) = "object" and $type($issues)
+    = "array" and $scope_ok and $fields_ok and $pagination_ok and $not($exists(response.isError)
+    and response.isError = true))'
 selection: '$append([], $map($append([], evidence.`Search completed highest-priority
   bugs missing postmortem documentation`.issues), function($issue) { {"id": $string($issue.key),
   "descriptive_id": $exists($issue.fields.summary) ? $string($issue.fields.summary)
@@ -94,6 +95,21 @@ test_cases:
         limit: 50
       response: {}
     expected_complete: false
+  - description: Cross-parameter Jira search succeeds for an alternative project key.
+    evidence: Search completed highest-priority bugs missing postmortem documentation
+    context:
+      data:
+        total: 0
+        start_at: 0
+        max_results: 50
+        issues: []
+      arguments:
+        jql: project = BILL AND issuetype = Bug AND priority = Highest AND status =
+          Done AND (description is EMPTY OR description !~ "Postmortem")
+        fields: description,issuetype,priority,status
+        limit: 50
+      response: {}
+    expected_complete: true
   selection_tests:
   - description: Select a returned in-scope Jira issue and project its rule-relevant
       fields.

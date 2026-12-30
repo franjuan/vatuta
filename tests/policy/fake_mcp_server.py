@@ -58,7 +58,7 @@ def reference_payloads() -> dict[str, Any]:
 
 
 class FakeMCPServer:
-    """Async double of `src.mcp.server.MCPServer` that records every interaction.
+    """Async double of `vatuta.mcp.server.MCPServer` that records every interaction.
 
     Set `fail_calls` to a mapping `tool -> "unavailable" | "timeout" | "tool_error" | "text" | "prose"` to simulate
     failures. Class-level `registry` collects instances so tests can assert zero external calls.

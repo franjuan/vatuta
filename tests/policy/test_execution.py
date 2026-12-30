@@ -6,14 +6,14 @@ from typing import Any, Callable
 
 import pytest
 
-from src.mcp.config import MCPContainerConfig
-from src.policy.config import PolicyConfig
-from src.policy.evidence import EvidenceCollector
-from src.policy.execution import execute_controls
-from src.policy.invocation_context import InvocationContext
-from src.policy.models.control_definition import ControlDefinition
-from src.policy.models.policy_execute_request import PolicyExecuteRequest
 from tests.policy.fake_mcp_server import FakeMCPServer
+from vatuta.mcp.config import MCPContainerConfig
+from vatuta.policy.config import PolicyConfig
+from vatuta.policy.evidence import EvidenceCollector
+from vatuta.policy.execution import execute_controls
+from vatuta.policy.invocation_context import InvocationContext
+from vatuta.policy.models.control_definition import ControlDefinition
+from vatuta.policy.models.policy_execute_request import PolicyExecuteRequest
 
 
 def execute(
@@ -73,7 +73,7 @@ def test_execution_logs_control_status_without_evidence(
     request = PolicyExecuteRequest(
         controls=[reference_control], parameters={"repository": "private/repository", "project": "EXAMPLE"}
     )
-    with caplog.at_level(logging.INFO, logger="src.policy.execution"):
+    with caplog.at_level(logging.INFO, logger="vatuta.policy.execution"):
         result = execute(request, policy_config, mcp_servers)
     assert not result.errors
     assert "Policy execution started" in caplog.text and "status COMPLETED" in caplog.text
@@ -152,7 +152,7 @@ def test_failure_after_completed_control_preserves_earlier_result(
     result_filter: str,
 ) -> None:
     """A later outage or tool error retains previous findings and isolates subsequent work."""
-    from src.policy.models.argument_binding import ArgumentBinding
+    from vatuta.policy.models.argument_binding import ArgumentBinding
 
     second = reference_control.model_copy(deep=True, update={"id": "other-control"})
     second.evidence[0].arguments["repository"] = ArgumentBinding(literal="other/project")
@@ -212,7 +212,7 @@ def test_incompatible_and_invalid_parameters_fail_before_mcp(
 
 def test_semantic_provider_failure_is_isolated_to_subject(reference_control_dict: dict[str, Any]) -> None:
     """Model initialization failures produce subject errors rather than crashing an invocation."""
-    from src.policy.execution import _evaluate_subject
+    from vatuta.policy.execution import _evaluate_subject
 
     reference_control_dict["criterion"] = {
         "mode": "llm",
@@ -332,7 +332,7 @@ def test_semantic_violation_message_uses_original_subject(reference_control_dict
     """Semantic findings render fields from the original subject, including fields outside the projection."""
     from unittest.mock import patch
 
-    from src.policy.execution import _evaluate_subject
+    from vatuta.policy.execution import _evaluate_subject
 
     reference_control_dict["criterion"] = {
         "mode": "llm",
@@ -343,7 +343,7 @@ def test_semantic_violation_message_uses_original_subject(reference_control_dict
     }
     control = ControlDefinition.model_validate(reference_control_dict)
     subject = {"id": "1", "descriptive_id": "PR", "title": "text", "private_id": "ABC"}
-    with patch("src.policy.execution.evaluate_semantic", return_value=False):
+    with patch("vatuta.policy.execution.evaluate_semantic", return_value=False):
         result, errors = _evaluate_subject(control, subject, {}, None, lambda: None)
     assert not errors and result.violation_message == "Fix ABC"
 
@@ -376,7 +376,7 @@ def test_missing_semantic_path_does_not_prevent_other_subjects(
             "parameters": {"repository": "example/project", "project": "EXAMPLE"},
         }
     )
-    with patch("src.policy.execution.evaluate_semantic", return_value=True) as model:
+    with patch("vatuta.policy.execution.evaluate_semantic", return_value=True) as model:
         result = execute(request, policy_config, mcp_servers, lm_provider=lambda: None)
     assert model.call_count == 1
     assert result.results[0].errors[0].code == "MISSING_SUBJECT_PATH"

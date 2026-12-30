@@ -13,33 +13,57 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from src.policy.files import save_controls
-from src.policy.models.control_definition import ControlDefinition
+from vatuta.policy.files import save_controls
+from vatuta.policy.models.control_definition import ControlDefinition
 
 
 @pytest.mark.parametrize("command", ["query", "create", "execute"])
 def test_skill_script_has_pep723_and_delegates(command: str) -> None:
-    """Each script declares Python compatibility and invokes the shared CLI command."""
+    """Each script declares Python compatibility, vatuta-only PEP 723 deps, and invokes the CLI."""
+    import re
+
     path = Path("skills/vatuta-policy/scripts") / f"{command}.py"
     text = path.read_text(encoding="utf-8")
     assert "# /// script" in text and 'requires-python = ">=3.12,<3.14"' in text
+    assert '"vatuta>=0.7.0,<1.0"' in text
     assert f'run("{command}")' in text
+    deps_block = re.search(r"# dependencies = \[(.*?)\n# \]", text, re.DOTALL)
+    assert deps_block is not None
+    declared = re.findall(r'"([^"]+)"', deps_block.group(1))
+    assert all(dep.startswith("vatuta") for dep in declared), declared
 
 
 def test_skill_metadata_describes_policy_workflow() -> None:
-    """The tracked skill exposes the expected discoverable name and description."""
+    """The tracked skill exposes portable Agent Skills metadata without Poetry/repo assumptions."""
     content = Path("skills/vatuta-policy/SKILL.md").read_text(encoding="utf-8")
     metadata = yaml.safe_load(content.split("---", 2)[1])
-    assert metadata["name"] == "vatuta-policy" and metadata["description"]
+    assert metadata["name"] == "vatuta-policy"
+    assert metadata["description"]
+    assert metadata["compatibility"]
+    assert "poetry run" not in content
+    assert "config/vatuta.yaml" in content  # documented only as legacy fallback alongside XDG
+    assert "~/.config/vatuta/config.yaml" in content
 
 
 @pytest.mark.parametrize("command", ["query", "create", "execute"])
 def test_skill_script_passes_arguments_to_shared_cli(command: str) -> None:
     """Arguments reach the same CLI handler without a second implementation."""
     script = Path("skills/vatuta-policy/scripts") / f"{command}.py"
-    with patch("sys.argv", [str(script), "--format", "json"]), patch("src.client.client.app") as app:
+    with patch("sys.argv", [str(script), "--format", "json"]), patch("vatuta.client.client.app") as app:
         run_path(str(script), run_name="__main__")
     app.assert_called_once_with(args=["policy", command, "--format", "json"])
+
+
+@pytest.mark.parametrize("command", ["query", "create", "execute"])
+def test_skill_script_forwards_root_config_option_before_policy(command: str) -> None:
+    """Root CLI options such as --config and --verbose are hoisted ahead of `policy`."""
+    script = Path("skills/vatuta-policy/scripts") / f"{command}.py"
+    argv = [str(script), "--config", "/tmp/custom.yaml", "--verbose", "--format", "json"]
+    with patch("sys.argv", argv), patch("vatuta.client.client.app") as app:
+        run_path(str(script), run_name="__main__")
+    app.assert_called_once_with(
+        args=["--config", "/tmp/custom.yaml", "--verbose", "policy", command, "--format", "json"]
+    )
 
 
 @pytest.mark.parametrize("matched", [True, False])
@@ -58,7 +82,7 @@ def test_query_script_matches_cli_json_and_exit_code(
     environment = {**os.environ, "PYTHONPATH": str(root), "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
     args = ["--controls-dir", str(controls), "--format", "json"]
     cli = subprocess.run(
-        [sys.executable, "-m", "src.client.client", "policy", "query", *args],
+        [sys.executable, "-m", "vatuta.client.client", "policy", "query", *args],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
@@ -96,7 +120,7 @@ def test_mutating_skill_scripts_match_cli_input_errors(
     shutil.copy(root / "config/logging.yaml", config_dir / "logging.yaml")
     environment = {**os.environ, "PYTHONPATH": str(root), "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
     cli = subprocess.run(
-        [sys.executable, "-m", "src.client.client", "policy", command, *arguments],
+        [sys.executable, "-m", "vatuta.client.client", "policy", command, *arguments],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
@@ -123,10 +147,10 @@ def test_creation_script_matches_cli_trace_failure_without_writes(
     """A trace failure has identical CLI and script payloads and leaves the output directory empty."""
     from typer.testing import CliRunner
 
-    from src.client.client import app
-    from src.models.config import ConfigLoader
-    from src.policy.models.error_detail import ErrorDetail
-    from src.policy.models.policy_create_result import PolicyCreateResult
+    from vatuta.client.client import app
+    from vatuta.models.config import ConfigLoader
+    from vatuta.policy.models.error_detail import ErrorDetail
+    from vatuta.policy.models.policy_create_result import PolicyCreateResult
 
     async def fail(request: Any, context: Any) -> PolicyCreateResult:
         return PolicyCreateResult(
@@ -138,9 +162,9 @@ def test_creation_script_matches_cli_trace_failure_without_writes(
     script = Path("skills/vatuta-policy/scripts/create.py")
     arguments = ["--policy-text", "A rule.", "--output-dir", str(tmp_path), "--format", "json"]
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.create.side_effect = fail
         cli = CliRunner().invoke(app, ["policy", "create", *arguments])
@@ -159,9 +183,9 @@ def test_execute_script_matches_cli_with_explicit_parameters(
     """Both entry points forward the same selected controls and explicit parameter values."""
     from typer.testing import CliRunner
 
-    from src.client.client import app
-    from src.models.config import ConfigLoader
-    from src.policy.models.policy_execute_result import PolicyExecuteResult
+    from vatuta.client.client import app
+    from vatuta.models.config import ConfigLoader
+    from vatuta.policy.models.policy_execute_result import PolicyExecuteResult
 
     save_controls([reference_control], tmp_path)
     calls: list[Any] = []
@@ -174,9 +198,9 @@ def test_execute_script_matches_cli_with_explicit_parameters(
     script = Path("skills/vatuta-policy/scripts/execute.py")
     arguments = ["--controls-dir", str(tmp_path), "--parameters", '{"repository":"repo","project":"P"}']
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
     ):
         service.return_value.execute.side_effect = execute
         cli = CliRunner().invoke(app, ["policy", "execute", *arguments])
@@ -195,10 +219,10 @@ def test_creation_script_matches_cli_partial_persistence(
     """Both entry points keep completed files and report the same unwritten paths."""
     from typer.testing import CliRunner
 
-    from src.client.client import app
-    from src.models.config import ConfigLoader
-    from src.policy.files import _write_one
-    from src.policy.models.policy_create_result import PolicyCreateResult
+    from vatuta.client.client import app
+    from vatuta.models.config import ConfigLoader
+    from vatuta.policy.files import _write_one
+    from vatuta.policy.models.policy_create_result import PolicyCreateResult
 
     second = reference_control.model_copy(update={"id": "second-control"})
 
@@ -215,10 +239,10 @@ def test_creation_script_matches_cli_partial_persistence(
     cli_args = ["--policy-text", "A rule.", "--output-dir", str(tmp_path / "cli")]
     script_args = ["--policy-text", "A rule.", "--output-dir", str(tmp_path / "script")]
     with (
-        patch("src.client.client.ConfigLoader.load", return_value=config),
-        patch("src.client.client.setup_logging"),
-        patch("src.client.policy.PolicyService") as service,
-        patch("src.policy.files._write_one", side_effect=write),
+        patch("vatuta.client.client.ConfigLoader.load", return_value=config),
+        patch("vatuta.client.client.setup_logging"),
+        patch("vatuta.client.policy.PolicyService") as service,
+        patch("vatuta.policy.files._write_one", side_effect=write),
     ):
         service.return_value.create.side_effect = create
         cli = CliRunner().invoke(app, ["policy", "create", *cli_args])
@@ -232,3 +256,42 @@ def test_creation_script_matches_cli_partial_persistence(
     assert cli_data["errors"][0]["unsaved_paths"] == ["second-control.yaml"]
     assert (tmp_path / "cli" / f"{reference_control.id}.yaml").exists()
     assert (tmp_path / "script" / f"{reference_control.id}.yaml").exists()
+
+
+def test_vatuta_skill_list_and_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`vatuta skill list` and `install` discover and install bundled skills across targets."""
+    from typer.testing import CliRunner
+
+    from vatuta.client.client import app
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    runner = CliRunner()
+
+    listed = runner.invoke(app, ["skill", "list", "--format", "json"])
+    assert listed.exit_code == 0, listed.output
+    skills_data = json.loads(listed.stdout)["skills"]
+    assert [item["name"] for item in skills_data] == ["vatuta-policy"]
+
+    default_install = runner.invoke(app, ["skill", "install", "--format", "json"])
+    assert default_install.exit_code == 0, default_install.output
+    dest = tmp_path / "home" / ".agents" / "skills" / "vatuta-policy"
+    assert (dest / "SKILL.md").is_file()
+    assert (dest / "scripts" / "query.py").is_file()
+
+    no_force = runner.invoke(app, ["skill", "install"])
+    assert no_force.exit_code == 1
+
+    forced = runner.invoke(app, ["skill", "install", "--force"])
+    assert forced.exit_code == 0
+
+    project_claude = runner.invoke(app, ["skill", "install", "--project", "--target", "claude"])
+    assert project_claude.exit_code == 0
+    assert (tmp_path / ".claude" / "skills" / "vatuta-policy" / "SKILL.md").is_file()
+
+    explicit_dir = runner.invoke(app, ["skill", "install", "--dir", str(tmp_path / "custom")])
+    assert explicit_dir.exit_code == 0
+    assert (tmp_path / "custom" / "vatuta-policy" / "SKILL.md").is_file()
+
+    missing = runner.invoke(app, ["skill", "install", "nonexistent"])
+    assert missing.exit_code == 2

@@ -4,7 +4,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from src.models.config import LLMBackendConfig, RagConfig
+from vatuta.models.config import LLMBackendConfig, RagConfig
 
 
 class TestLLMConfig(unittest.TestCase):

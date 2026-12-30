@@ -22,7 +22,7 @@ Vatuta's LLM subsystem consists of three core components:
 
 ```mermaid
 graph TD
-    YAML["config/vatuta.yaml"] --> PM["LLMProviderManager"]
+    YAML["config/vatuta.yaml / ~/.config/vatuta/config.yaml"] --> PM["LLMProviderManager"]
     PM -->|validate_backends| PF["Pre-Flight Validation"]
     PM -->|get_dspy_lm role=router| RLM["dspy.LM (Router)"]
     PM -->|get_dspy_lm role=generator| GLM["dspy.LM (Generator)"]
@@ -35,7 +35,7 @@ graph TD
 
 ## Configuration Schema
 
-Configured under the `rag` section in `config/vatuta.yaml`:
+Configured under the `rag` section in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`):
 
 ```yaml
 rag:

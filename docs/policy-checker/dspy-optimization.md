@@ -1,12 +1,12 @@
 # DSPy Prompt Evaluation and GEPA Optimization Guide
 
 This guide covers sample capture, offline evaluation, and `GEPA` prompt optimization for the **Policy Checker**
-subsystem (`src/policy/`). RAG (`src/rag/`) and ingestion sources (`src/sources/`) are out of scope.
+subsystem (`src/vatuta/policy/`). RAG (`src/vatuta/rag/`) and ingestion sources (`src/vatuta/sources/`) are out of scope.
 
 ## 1. Signatures and Composable Modules
 
-All 11 Policy Checker signatures are invoked through `run_signature()` in `src/policy/llm_runner.py` and resolved by
-`PolicyProgramRegistry` (`src/policy/programs.py`):
+All 11 Policy Checker signatures are invoked through `run_signature()` in
+`src/vatuta/policy/llm_runner.py` and resolved by `PolicyProgramRegistry` (`src/vatuta/policy/programs.py`):
 
 | Flow | Stage | Signature | Composable Loop Module |
 | --- | --- | --- | --- |
@@ -114,7 +114,8 @@ All 11 Policy Checker signatures are invoked through `run_signature()` in `src/p
 
 - **`evidence`** (`list[dict]`) & **`gold_completeness_cases`** (`list[dict]`): `evidence` holds `EvidenceDraft` dicts
   (`{name, server, tool, arguments}`); each completeness case has `{description, evidence, data, arguments, response,
-  expected_complete}`.
+  expected_complete}`. Include counterfactual cross-parameter cases (distinct from `construction_value`) so GEPA
+  rejects `complete_when` expressions that hardcode trial owner/repo/project literals.
 
   ```json
   {
@@ -194,7 +195,7 @@ poetry run python -m evals.policy.optimize \
   --dataset evals/policy/datasets/RuleCriterionSignature.jsonl \
   --mode eval
 
-# 2. Optimize instructions with GEPA (writes src/policy/compiled/RuleCriterionSignature.json)
+# 2. Optimize instructions with GEPA (writes src/vatuta/policy/compiled/RuleCriterionSignature.json)
 poetry run python -m evals.policy.optimize \
   --config pocs/policy_demo/vatuta.demo.yaml \
   --signature RuleCriterionSignature \
@@ -230,7 +231,7 @@ Each metric returns `ScoreWithFeedback(score in [0.0, 1.0], feedback)`:
 ## 4. Promotion & Security Checklist
 
 - Verify `baseline` vs. `compiled` A/B score improves without inflating token usage or latency.
-- Inspect the generated JSON in `src/policy/compiled/` and confirm `demos` contains no untrusted third-party text.
+- Inspect the generated JSON in `src/vatuta/policy/compiled/` and confirm `demos` contains no untrusted third-party text.
 - Run `poetry run pytest tests/policy tests/client/test_policy.py` (including system/user separation tests).
 
 For a complete worked example with live MCP traces, `--mine-repairs` dataset curation, and `GEPA` A/B results, see
@@ -238,7 +239,7 @@ For a complete worked example with live MCP traces, `--mine-repairs` dataset cur
 
 ## 5. Future Work (Compiler-Guided Self-Repair & Trajectory Mining)
 
-1. **Static AST Compiler Introspection (`src/policy/expressions.py`)**: Validate JSONata AST function calls against
+1. **Static AST Compiler Introspection (`src/vatuta/policy/expressions.py`)**: Validate JSONata AST function calls against
    the live `jsonata-python` symbol table, enforce `allowed_roots` (`{evidence, parameters}` vs. `{data, arguments,
    response}`), and surface exact token/position diagnostics.
 2. **Self-Supervised Repair Memory**: Persist verified `(failed attempt -> passing repair)` lessons automatically

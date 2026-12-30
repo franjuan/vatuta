@@ -12,9 +12,9 @@ from google import genai
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from src.models.config import ConfigLoader
-from src.rag.engine import DSPyRAGModule, RAGState, build_graph
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.engine import DSPyRAGModule, RAGState, build_graph
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 # Load environment variables
 load_dotenv()

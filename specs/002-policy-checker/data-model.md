@@ -8,7 +8,7 @@
 - **Framework**: Pydantic v2 with `extra='forbid'` and `Field(description=...)` for 1:1 MCP schema generation.
 - **Types**: Pure JSON-serializable types (`str`, `int`, `float`, `bool`, `list`, `dict`, `Literal`, `Optional`). No
   `Path` objects inside `PolicyService` request or result models.
-- **Code Layout**: One model class per file under `src/policy/models/`.
+- **Code Layout**: One model class per file under `src/vatuta/policy/models/`.
 - **Persistence**: Client saves each rule as one `<id>.yaml` file under `policy.controls_directory` (supporting nested
   subfolders). No database, server-side rule store, or policy revision entity.
 
@@ -248,9 +248,10 @@ A selection failure returns empty results and the pre-execution trace ID. It ski
    when `"all"`); always keep all `errors`. Attempt trace persistence, including for inline execution and failures.
    On write failure append global `TRACE_WRITE_FAILED` and exit `1` while preserving results and earlier errors.
 
-## 9. PolicyConfig (`config/vatuta.yaml`)
+## 9. PolicyConfig (`~/.config/vatuta/config.yaml` / `config/vatuta.yaml`)
 
-- `controls_directory: str = "data/controls"`
+- `controls_directory: Optional[str] = None` (defaults to `./.vatuta/controls`, legacy `./data/controls`, or
+  `~/.local/share/vatuta/controls`)
 - `creation_backend: Optional[str] = None` (defaults to generator binding)
 - `evaluation_backend: Optional[str] = None` (defaults to generator binding)
 - `trial_attempts: int = 1`
@@ -258,7 +259,8 @@ A selection failure returns empty results and the pre-execution trace ID. It ski
 - `discovery_max_output_bytes: int = 4096`
 - `check_max_filter_queries: int = 3`
 - `check_max_output_bytes: int = 4096`
-- `trace_directory: str = "logs/policy"`
+- `trace_directory: Optional[str] = None` (defaults to `./.vatuta/traces`, legacy `./logs/policy`, or
+  `~/.local/state/vatuta/traces`)
 - `evidence_tools: dict[str, list[str]] = {}`
 - `redact_prompt_samples: bool = True`
 - `compiled_prompts_dir: Optional[str] = None`

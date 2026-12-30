@@ -12,8 +12,8 @@ from typing import List, Dict, Any
 project_root = Path(__file__).parent.parent
 sys.path.append(str(project_root))
 
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager, QdrantClient
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager, QdrantClient
 from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 from rich.console import Console
 from rich.panel import Panel

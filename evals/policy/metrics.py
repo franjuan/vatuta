@@ -4,14 +4,14 @@ from typing import Any
 
 from dspy.teleprompt.gepa.gepa_utils import ScoreWithFeedback
 
-from src.policy.authoring_verifier import _final_evidence
-from src.policy.creation import (
+from vatuta.policy.authoring_verifier import _final_evidence, find_hardcoded_construction_values
+from vatuta.policy.creation import (
     _bindings_from_prediction,
     _parse_parameters,
     _rule,
     _validate_selected_tools,
 )
-from src.policy.expressions import (
+from vatuta.policy.expressions import (
     compile_cel,
     evaluate_cel,
     evaluate_completeness,
@@ -19,15 +19,15 @@ from src.policy.expressions import (
     run_discovery_query,
     run_selection,
 )
-from src.policy.json_schema import validation_error
-from src.policy.models.completeness_test_case import CompletenessTestCase
-from src.policy.models.criterion_test_case import CriterionTestCase
-from src.policy.models.deterministic_criterion import DeterministicCriterion
-from src.policy.models.evidence_draft import EvidenceDraft
-from src.policy.models.policy_create_request import PolicyCreateRequest
-from src.policy.models.selection_test_case import SelectionTestCase
-from src.policy.models.semantic_criterion import SemanticCriterion
-from src.policy.subjects import validate_subjects
+from vatuta.policy.json_schema import validation_error
+from vatuta.policy.models.completeness_test_case import CompletenessTestCase
+from vatuta.policy.models.criterion_test_case import CriterionTestCase
+from vatuta.policy.models.deterministic_criterion import DeterministicCriterion
+from vatuta.policy.models.evidence_draft import EvidenceDraft
+from vatuta.policy.models.policy_create_request import PolicyCreateRequest
+from vatuta.policy.models.selection_test_case import SelectionTestCase
+from vatuta.policy.models.semantic_criterion import SemanticCriterion
+from vatuta.policy.subjects import validate_subjects
 
 
 def _fb(score: float, reasons: list[str]) -> ScoreWithFeedback:
@@ -270,12 +270,20 @@ def score_completeness(
         return _fb(0.2, ["Missing completeness_tests."])
 
     reasons: list[str] = []
+    leaks = find_hardcoded_construction_values(decls, getattr(gold, "parameters", None))
+    for ev_name, param_name, val in leaks:
+        reasons.append(
+            f"Evidence '{ev_name}' complete_when hardcodes construction_value '{val}' of parameter '{param_name}'."
+        )
     by_name = {d.name: d for d in decls}
     passed_self = sum(1 for idx, raw in enumerate(tests) if _eval_self_completeness_case(idx, raw, by_name, reasons))
     self_ratio = passed_self / len(tests)
     gold_cases = getattr(gold, "gold_completeness_cases", []) or []
     gold_ratio = _eval_gold_completeness(gold_cases, by_name, reasons) if gold_cases else self_ratio
-    return _fb(0.20 + 0.40 * self_ratio + 0.40 * gold_ratio, reasons)
+    score = 0.20 + 0.40 * self_ratio + 0.40 * gold_ratio
+    if leaks:
+        score = min(score, 0.40)
+    return _fb(score, reasons)
 
 
 def _eval_self_selection_case(idx: int, raw: Any, expr: str, reasons: list[str]) -> bool:

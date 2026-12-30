@@ -200,7 +200,7 @@ except Exception as e:
 
 ### Main Directories
 
-- `src/` - Source code for the application
+- `src/vatuta/` - Source code for the `vatuta` package (`src-layout`)
 - `tests/` - Test suite (unit and integration tests)
 - `config/` - Application configuration files
 - `data/` - Local data storage and checkpoints
@@ -210,18 +210,21 @@ except Exception as e:
 
 ### Core Modules
 
-- `src/sources/` - Data ingestion and connectors
-  - `slack.py`, `jira.py`, `confluence.py` - Source implementations
+- `src/vatuta/sources/` - Data ingestion and connectors
+  - `slack.py`, `jira_source.py`, `confluence.py` - Source implementations
   - `source.py` - Base classes and protocols
-- `src/rag/` - RAG and Retrieval logic
-  - `document_manager.py` - Document handling
+- `src/vatuta/rag/` - RAG and Retrieval logic
+  - `qdrant_manager.py` - Document handling
   - `engine.py` - Retrieval engine
-- `src/models/` - Data models and configuration
+- `src/vatuta/models/` - Data models and configuration
   - `documents.py` - Document and chunk definitions
   - `config.py` - Configuration models
-- `src/metrics/` - Observability and metrics
-- `src/utils/` - Shared utility functions
-- `src/client/` - Client implementations
+  - `source_config.py` - Lightweight source configuration models
+- `src/vatuta/mcp/` - MCP client runtime (`docker_stdio` and `streamable_http`)
+- `src/vatuta/policy/` - Policy validation engine, DSPy signatures, compiled prompts
+- `src/vatuta/metrics/` - Observability and metrics
+- `src/vatuta/utils/` - Shared utility functions (`paths.py`, `logging_config.py`, etc.)
+- `src/vatuta/client/` - Client implementations (`vatuta`, `vatuta policy`, `vatuta skill`)
 
 ### Configuration Files
 

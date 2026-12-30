@@ -10,21 +10,21 @@ from dspy.teleprompt import GEPA
 
 from evals.policy.extract_samples import SIGNATURE_INPUTS
 from evals.policy.metrics import METRIC_REGISTRY
-from src.llm.provider import LLMProviderManager
-from src.models.config import ConfigLoader
-from src.policy.llm_runner import PolicyChatAdapter
-from src.policy.programs import DEFAULT_COMPILED_DIR
-from src.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
-from src.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
-from src.policy.signatures.policy_check_parameter_extraction import PolicyCheckParameterExtractionSignature
-from src.policy.signatures.policy_check_rule_selection import PolicyCheckRuleSelectionSignature
-from src.policy.signatures.policy_decomposition import PolicyDecompositionSignature
-from src.policy.signatures.policy_parameters import PolicyParametersSignature
-from src.policy.signatures.rule_criterion import RuleCriterionSignature
-from src.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
-from src.policy.signatures.rule_selection import RuleSelectionSignature
-from src.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
-from src.policy.signatures.semantic_criterion import SemanticCriterionSignature
+from vatuta.llm.provider import LLMProviderManager
+from vatuta.models.config import ConfigLoader
+from vatuta.policy.llm_runner import PolicyChatAdapter
+from vatuta.policy.programs import DEFAULT_COMPILED_DIR
+from vatuta.policy.signatures.evidence_completeness import EvidenceCompletenessSignature
+from vatuta.policy.signatures.evidence_discovery import EvidenceDiscoverySignature
+from vatuta.policy.signatures.policy_check_parameter_extraction import PolicyCheckParameterExtractionSignature
+from vatuta.policy.signatures.policy_check_rule_selection import PolicyCheckRuleSelectionSignature
+from vatuta.policy.signatures.policy_decomposition import PolicyDecompositionSignature
+from vatuta.policy.signatures.policy_parameters import PolicyParametersSignature
+from vatuta.policy.signatures.rule_criterion import RuleCriterionSignature
+from vatuta.policy.signatures.rule_evidence_bindings import RuleEvidenceBindingsSignature
+from vatuta.policy.signatures.rule_selection import RuleSelectionSignature
+from vatuta.policy.signatures.rule_tool_selection import RuleToolSelectionSignature
+from vatuta.policy.signatures.semantic_criterion import SemanticCriterionSignature
 
 SIGNATURES: dict[str, type[dspy.Signature]] = {
     "PolicyDecompositionSignature": PolicyDecompositionSignature,
@@ -129,6 +129,8 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = ConfigLoader.load(str(args.config))
+    if cfg.rag is None:
+        raise ValueError("Configuration must define a `rag:` section for DSPy optimization.")
     manager = LLMProviderManager(cfg.rag)
     backend = cfg.policy.creation_backend or cfg.rag.generator_backend
     task_lm = manager.get_dspy_lm(backend, role="eval")

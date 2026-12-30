@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.llm.errors import LLMConfigurationError
-from src.llm.provider import LLMProviderManager
-from src.models.config import LLMBackendConfig, RagConfig
+from vatuta.llm.errors import LLMConfigurationError
+from vatuta.llm.provider import LLMProviderManager
+from vatuta.models.config import LLMBackendConfig, RagConfig
 
 
 class TestLLMProviderManager(unittest.TestCase):

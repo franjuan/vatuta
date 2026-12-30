@@ -35,8 +35,9 @@
   `1. test_case.parameters` -> `2. default` -> `3. construction_value`).
 - **Control Set**: The complete list of `ControlDefinition` objects returned by creation, or a caller-supplied list of
   `ControlDefinition` objects passed to execution. This is not a published revision or a server-side registry entity.
-- **Client Controls Directory (`policy.controls_directory`)**: Client-managed local directory (default
-  `data/controls`, overridable via `--controls-dir`) where the Vatuta client saves `<id>.yaml` files after creation
+- **Client Controls Directory (`policy.controls_directory`)**: Client-managed local directory (defaulting to
+  `./.vatuta/controls`, legacy `./data/controls`, or `~/.local/share/vatuta/controls`, overridable via `--controls-dir`)
+  where the Vatuta client saves `<id>.yaml` files after creation
   and queries them before execution. Before writing, the client checks the entire output set for collisions and rejects
   saving if any target already exists, preserving existing files. There is no overwrite option. `PolicyService` does not
   read or manage this directory.
@@ -127,7 +128,7 @@
   Creation records the semantic condition (supporting optional `{{parameters.<name>}}` template placeholders), mode, and
   insufficiency reason; execution renders the template with resolved parameters and evaluates 1 subject per LLM call.
 - **Compiled DSPy Program (`PolicyProgramRegistry`)**: A static JSON artifact saved from offline GEPA optimization
-  under `src/policy/compiled/` (or `policy.compiled_prompts_dir`), loaded deterministically at runtime.
+  under `src/vatuta/policy/compiled/` (or `policy.compiled_prompts_dir`), loaded deterministically at runtime.
 - **Prompt Version (`prompt_version`)**: Traceability identifier on each `llm_calls` entry (`"baseline"` or
   `"compiled:<sha256>"`) paired with `demo_count`, `call_id`, and downstream `validation` outcome.
 - **Evaluation Snapshot (`policy.capture_eval_dir`)**: Opt-in sanitized snapshot (`evidence`, `tool_metadata`,
@@ -238,4 +239,6 @@ invocation while preserving controls that already completed; an individual tool 
 - [ADR-017: Partial errors](adr-017-partial-subject-errors.md) — retained with source outages isolated per control.
 - [ADR-018: Semantic criteria](adr-018-semantic-criterion-exception.md) — singleton evaluation; batching and lifecycle
   assumptions superseded.
-- [ADR-019: Stateless policy service and LLM flows](adr-019-file-based-policy-operations.md) — current scope.
+- [ADR-019: Stateless policy service and LLM flows](adr-019-file-based-policy-operations.md).
+- [ADR-021: Standard packaging, XDG & workspace paths, and Streamable HTTP MCP](adr-021-xdg-paths-packaging-and-http-mcp.md)
+  — current packaging, path resolution, and HTTP MCP transport.

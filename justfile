@@ -14,12 +14,12 @@ default:
 
 # Install runtime dependencies (app + spaCy model)
 install:
-    poetry install
+    poetry install --all-extras
     just install-spacy
 
 # Install development dependencies (all runtime deps + dev tools)
 dev:
-    poetry install --with dev
+    poetry install --all-extras --with dev
 
 # Run tests (pass args like '-v' for verbose output)
 test *args:
@@ -27,7 +27,7 @@ test *args:
 
 # Run tests with coverage
 test-coverage:
-    poetry run pytest --cov=src --cov-report=html --cov-report=term
+    poetry run pytest --cov=vatuta --cov-report=html --cov-report=term
 
 # Lint code
 lint:
@@ -234,6 +234,16 @@ if tomllib:
     try:
         with open("pyproject.toml", "rb") as f:
             config = tomllib.load(f)
+        import re
+        for dep in config.get("project", {}).get("dependencies", []):
+            name = re.split(r"[<>=!~;\s\[]", dep, maxsplit=1)[0].strip().lower()
+            if name:
+                direct_deps.add(name)
+        for extras in config.get("project", {}).get("optional-dependencies", {}).values():
+            for dep in extras:
+                name = re.split(r"[<>=!~;\s\[]", dep, maxsplit=1)[0].strip().lower()
+                if name:
+                    direct_deps.add(name)
         poetry = config.get("tool", {}).get("poetry", {})
         for pkg in poetry.get("dependencies", {}):
             direct_deps.add(pkg.lower())

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from dspy.utils import DummyLM
 
-from src.metrics.policy_metrics import (
+from vatuta.metrics.policy_metrics import (
     CONTROL_DURATION,
     CONTROL_ERRORS,
     CONTROL_RUNS,
@@ -19,8 +19,8 @@ from src.metrics.policy_metrics import (
     record_llm_validation_error,
     record_model_usage,
 )
-from src.policy.llm_runner import run_signature
-from src.policy.signatures.policy_check_parameter_extraction import PolicyCheckParameterExtractionSignature
+from vatuta.policy.llm_runner import run_signature
+from vatuta.policy.signatures.policy_check_parameter_extraction import PolicyCheckParameterExtractionSignature
 
 
 def test_provider_usage_is_forwarded_to_metrics() -> None:
@@ -28,8 +28,8 @@ def test_provider_usage_is_forwarded_to_metrics() -> None:
     model = DummyLM([{"values": {}}])
     sample = {"model": "test-model", "usage": {"prompt_tokens": 3, "completion_tokens": 2}}
     with (
-        patch("src.policy.llm_runner._sample", return_value=sample),
-        patch("src.policy.llm_runner.record_model_usage") as record,
+        patch("vatuta.policy.llm_runner._sample", return_value=sample),
+        patch("vatuta.policy.llm_runner.record_model_usage") as record,
     ):
         run_signature(model, PolicyCheckParameterExtractionSignature, prompt="check", parameters=[])
     record.assert_called_once_with("test-model", sample["usage"])

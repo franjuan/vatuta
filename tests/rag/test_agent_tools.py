@@ -2,9 +2,9 @@
 
 from typing import Any, Dict
 
-from src.rag.tools.date import DateFilterTool
-from src.rag.tools.source_filter import SourceFilterTool
-from src.rag.tools.utils import merge_filter
+from vatuta.rag.tools.date import DateFilterTool
+from vatuta.rag.tools.source_filter import SourceFilterTool
+from vatuta.rag.tools.utils import merge_filter
 
 # ---------------------------------------------------------------------------
 # merge_filter utility
