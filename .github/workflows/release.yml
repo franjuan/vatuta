@@ -92,7 +92,7 @@ jobs:
           test ! -d /tmp/smoke-workdir/data
           test ! -d /tmp/smoke-workdir/logs
           python -c '
-          import pathlib, zipfile
+          import os, pathlib, zipfile
           whl = sorted(pathlib.Path(os.environ["GITHUB_WORKSPACE"], "dist").glob("*.whl"))[-1]
           with zipfile.ZipFile(whl) as z:
               names = z.namelist()
