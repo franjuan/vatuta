@@ -54,11 +54,16 @@ jobs:
       - name: Generate pip-audit text report
         run: |
           poetry run pip-audit ${{ env.PIP_AUDIT_IGNORE_FLAGS }} --desc > pip-audit.txt || true
+          poetry run python scripts/audit_pep723.py --ignore-file .pip-audit-ignore --desc >> pip-audit.txt || true
           cat pip-audit.txt
 
       - name: Run pip-audit (JSON report)
         run: |
           poetry run pip-audit ${{ env.PIP_AUDIT_IGNORE_FLAGS }} -f json -o pip-audit.json
+
+      - name: Run pip-audit on PEP 723 scripts
+        run: |
+          poetry run python scripts/audit_pep723.py --ignore-file .pip-audit-ignore --desc
 
       - name: Upload pip-audit report
         uses: actions/upload-artifact@v4

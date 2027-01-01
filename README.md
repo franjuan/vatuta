@@ -533,6 +533,7 @@ vatuta/
 │   └── sources/       # Per-source design decisions and configuration reference
 ├── config/            # vatuta.yaml and vatuta.yaml.example
 ├── pocs/              # Proof-of-concept and experimental scripts
+├── scripts/           # Development and CI helper scripts (e.g., PEP 723 audit)
 ├── data/              # Local data storage (Qdrant, JSONL cache, entities)
 ├── logs/              # Application logs
 ├── .specify/          # Spec-Kit templates, scripts, and specification workflows (SDD/BDD)
@@ -609,7 +610,7 @@ The project enforces quality through pre-commit hooks and GitHub Actions:
 | **pydocstyle** | Docstring validation (Google convention) |
 | **Bandit** | Security static analysis (SAST) |
 | **Semgrep** | Advanced SAST rules |
-| **pip-audit** | Dependency CVE scanning |
+| **pip-audit** | Dependency CVE scanning (Poetry env + PEP 723 scripts via `scripts/audit_pep723.py`) |
 | **Radon / Xenon** | Cyclomatic complexity enforcement |
 | **jscpd** | Code duplication detection |
 | **detect-secrets** | Secret leak prevention |

@@ -284,8 +284,30 @@ For blog publishing:
 
 - **Interactive web player**: Embed [`asciinema-player`](https://docs.asciinema.org/manual/player/quick-start/) pointing
   to the `.cast` file so readers can pause and copy commands/JSON directly.
-- **GIF / animated SVG**: Convert with `agg` (`agg 06-agent-codex-skill.cast demo.gif`) or `svg-term`
-  (`npx svg-term-cli --in pocs/policy_demo/recordings/06-agent-codex-skill.cast --out demo.svg --window`).
+- **Animated GIF (recommended for WordPress.com Image blocks)**: Convert all `.cast` recordings using
+  `ghcr.io/asciinema/agg` without installing anything globally:
+
+  ```bash
+  for cast in pocs/policy_demo/recordings/*.cast; do
+    name="$(basename "${cast%.cast}")"
+    docker run --rm -u 1000:1000 -v "$PWD/pocs/policy_demo/recordings:/data" \
+      ghcr.io/asciinema/agg \
+      --theme monokai --font-size 14 --speed 1.4 --fps-cap 15 \
+      "/data/${name}.cast" "/data/${name}.gif"
+  done
+  ```
+
+  To convert a GIF to compact H.264 MP4 (`ffmpeg`):
+
+  ```bash
+  ffmpeg -i pocs/policy_demo/recordings/06-agent-codex-skill.gif \
+    -movflags faststart -pix_fmt yuv420p \
+    -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" \
+    pocs/policy_demo/recordings/06-agent-codex-skill.mp4
+  ```
+
+- **Animated SVG**: Convert with `svg-term` (note that WordPress.com blocks `.svg` uploads by default):
+  `npx svg-term-cli --in pocs/policy_demo/recordings/06-agent-codex-skill.cast --out demo.svg --window`.
 - **Live AI agent session**: Run `./pocs/policy_demo/simulate_skill_demo.sh --prepare-only --skip-stop`, export the
   printed variables, and record your live coding-agent CLI with:
 

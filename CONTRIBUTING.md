@@ -106,7 +106,8 @@ def get_documents(source_id, limit=20):
 - **Secrets**: Never hardcode secrets or credentials. Pre-commit runs `detect-secrets scan` against
   `.secrets.baseline` to prevent accidental leaks.
 - **SAST**: Static analysis for security and bugs is enforced by both `Bandit` (Python security) and `Semgrep`.
-- **Dependencies**: New dependencies must not introduce known CVEs. Audited automatically by `pip-audit`.
+- **Dependencies**: New dependencies (including PEP 723 inline script metadata) must not introduce known CVEs.
+  Audited automatically by `pip-audit` and `scripts/audit_pep723.py`.
 
 ---
 

@@ -107,7 +107,7 @@ repos:
     hooks:
       - id: pip-audit
         name: pip-audit (ignored vulns from .pip-audit-ignore)
-        entry: bash -c 'grep -v "^\s*#" .pip-audit-ignore | grep -v "^\s*$" | xargs -I{} echo "--ignore-vuln {}" | xargs poetry run pip-audit'
+        entry: bash -c 'grep -v "^\s*#" .pip-audit-ignore | grep -v "^\s*$" | xargs -I{} echo "--ignore-vuln {}" | xargs poetry run pip-audit && poetry run python scripts/audit_pep723.py --ignore-file .pip-audit-ignore'
         language: system
         pass_filenames: false
 

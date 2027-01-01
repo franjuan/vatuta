@@ -202,6 +202,7 @@ except Exception as e:
 
 - `src/vatuta/` - Source code for the `vatuta` package (`src-layout`)
 - `tests/` - Test suite (unit and integration tests)
+- `scripts/` - Development and CI helper scripts (e.g., `audit_pep723.py` for PEP 723 dependency auditing)
 - `config/` - Application configuration files
 - `data/` - Local data storage and checkpoints
 - `docs/` - Project documentation

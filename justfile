@@ -56,6 +56,7 @@ cc:
 # Audit dependencies for vulnerabilities
 pip-audit:
     poetry run pip-audit --desc
+    poetry run python scripts/audit_pep723.py --desc
 
 
 # Clean up temporary files

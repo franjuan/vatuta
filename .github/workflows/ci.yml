@@ -170,24 +170,16 @@ jobs:
       - name: Generate pip-audit text report
         run: |
           poetry run pip-audit ${{ env.PIP_AUDIT_IGNORE_FLAGS }} --desc > pip-audit.txt || true
+          poetry run python scripts/audit_pep723.py --ignore-file .pip-audit-ignore --desc >> pip-audit.txt || true
           cat pip-audit.txt
 
       - name: Run pip-audit (JSON report)
         run: |
           poetry run pip-audit ${{ env.PIP_AUDIT_IGNORE_FLAGS }} -f json -o pip-audit.json
 
-      - name: Verify skill PEP 723 dependencies only reference vatuta
+      - name: Run pip-audit on PEP 723 scripts
         run: |
-          poetry run python -c '
-          import pathlib, re, tomllib
-          for p in sorted(pathlib.Path("skills").glob("*/scripts/*.py")):
-              m = re.search(r"(?ms)^# /// script\n(.*?)^# ///$", p.read_text(encoding="utf-8"))
-              assert m, f"Missing PEP 723 header in {p}"
-              body = "\n".join(line[2:] if line.startswith("# ") else line[1:] for line in m.group(1).splitlines())
-              deps = tomllib.loads(body).get("dependencies", [])
-              bad = [d for d in deps if not re.match(r"^vatuta(?:[<>=!~].*)?$", d)]
-              assert not bad, f"{p} declares non-vatuta PEP 723 dependencies: {bad}"
-          '
+          poetry run python scripts/audit_pep723.py --ignore-file .pip-audit-ignore --desc
 
       - name: Upload pip-audit report
         uses: actions/upload-artifact@v4

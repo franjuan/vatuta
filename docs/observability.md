@@ -144,16 +144,26 @@ handlers:
     tracebacks_show_locals: false
     log_time_format: "[%X]"
 
+  policy_stderr:
+    class: logging.StreamHandler
+    level: DEBUG
+    formatter: standard
+    stream: ext://sys.stderr
+
 root:
   level: INFO
   handlers:
     - console
 
 loggers:
-  src:
+  vatuta:
     level: INFO
-  src.rag.agent:
+  vatuta.rag.agent:
     level: DEBUG
+  vatuta.policy:
+    level: INFO
+    handlers: [policy_stderr]
+    propagate: false
   qdrant_client:
     level: WARNING
   httpx:
@@ -168,15 +178,18 @@ loggers:
 
 ### Application Logger Namespaces
 
-- **`src`**: Root namespace for all internal Vatuta modules (`src.rag`, `src.sources`, `src.client`, etc.).
-- **`src.rag.agent`**: Detailed internal logging for RAG agent execution and decision paths.
+- **`vatuta`**: Root namespace for all internal Vatuta modules (`vatuta.rag`, `vatuta.sources`, `vatuta.client`, etc.).
+- **`vatuta.rag.agent`**: Detailed internal logging for RAG agent execution and decision paths.
+- **`vatuta.policy`**: Policy Checker subsystem logs routed to `stderr` via `policy_stderr` (`propagate: false`).
 - **`external.mcp.<server_name>`**: Loggers capturing stderr output from isolated MCP Docker container processes
   (e.g. `external.mcp.everything`, `external.mcp.wikipedia`).
 
 ### CLI Controls
 
 - `--log-config <path>`: Specify a custom YAML logging configuration file.
-- `-v` / `--verbose`: Force root and `src` loggers to `DEBUG` level during CLI invocation.
+- `-v` / `--verbose`: Force root and `vatuta` loggers to `DEBUG` level during CLI invocation.
+- Policy commands invoke `setup_logging(policy=True)`, which redirects root `RichHandler` and `stdout`
+  `StreamHandler` handlers to `stderr` so structured output (e.g., `--format json`) on `stdout` stays clean.
 
 ### Logging Formatting Standard
 

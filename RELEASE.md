@@ -42,20 +42,31 @@ All notable changes to the Vatuta project are documented in this file.
 - **DSPy Pipeline & Offline Optimization**: Split authoring into 11 atomic signatures with embedded JSONata reference
   and `PolicyChatAdapter`, added stage-local self-repair (`policy.authoring_max_retries`), `PolicyProgramRegistry`
   (`policy.compiled_prompts_dir`), evaluation snapshots (`policy.capture_eval_dir`), `--mine-repairs` trajectory
-  mining, `GEPA` optimization in `evals/policy/`, and the `pocs/policy_demo/` case study.
+  mining, `GEPA` optimization in `evals/policy/`, and the `pocs/policy_demo/` case study and interactive skill demo
+  (`skill-demo.md`, `simulate_skill_demo.sh`, `mcp_http_servers.sh`, `recordings/`).
 - **Documentation**: Added `docs/policy-checker/` (`design.md`, `glossary.md`, `dspy-optimization.md`, `interview.md`,
-  and `adr-001` through `adr-020`), and updated `docs/models.md`, `docs/observability.md`, and `README.md`.
+  and `adr-001` through `adr-021`), and updated `docs/models.md`, `docs/observability.md`, and `README.md`.
 
 ### Changed
 
 - **Selective Provider Initialization**: Policy commands validate and initialize only the LLM backends needed for the
   requested operation (`creation_backend` / `evaluation_backend`); `policy query` requires no LLM credentials.
 - **Policy Configuration**: Added the `policy:` configuration block to `config/vatuta.yaml.example` and
-  `src/models/config.py` covering storage directories, evidence tools, trial/repair budgets, and prompt artifacts.
+  `src/vatuta/models/config.py` covering storage directories, evidence tools, trial/repair budgets, and prompt
+  artifacts.
 - **Dependencies**: Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3`, and LangGraph to `1.3.6`.
+
+### Fixed
+
+- **Policy CLI Stdout Isolation**: Updated `setup_logging(policy=True)` in `src/vatuta/utils/logging_config.py` to
+  redirect root `RichHandler` and `stdout` `StreamHandler` handlers to `stderr` during policy commands so `--format
+  json` output on `stdout` is not polluted by diagnostics.
 
 ### Security
 
+- **PEP 723 Script Auditing**: Added `scripts/audit_pep723.py` and integrated it into `just pip-audit`,
+  `.pre-commit-config.yaml`, `.github/workflows/ci.yml`, and `.github/workflows/weekly.yml` so external dependencies
+  declared in PEP 723 inline script metadata are also audited by `pip-audit`.
 - Updated `transformers` from `5.22.2` to `5.27.1` to address CVE-2026-145808.
 - Raised the `fastembed` constraint to `^0.10` and updated `langchain-huggingface` to `1.3.0` and `litellm` to
   `1.115.1` to allow the upgrade to `huggingface-hub` `2.8.0` and Transformers `5.27.1`.
