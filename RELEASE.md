@@ -10,6 +10,13 @@ All notable changes to the Vatuta project are documented in this file.
   `vatuta-policy` Agent Skill (`skills/vatuta-policy/`). Built on a stateless `PolicyService` contract with Pydantic v2
   models, atomic YAML persistence without overwrites, `ClientControlQuery` filtering and parameter merging, and a
   guided 2-step `vatuta policy check` flow.
+- **Policy Diagnostics & Traceability**: Added read-only `vatuta policy trace` (auto-detecting execution/construction
+  with compact summary by default, `--stage`, and `--full`), `vatuta policy sources` (offline catalog with opt-in
+  `--probe`), and `vatuta policy doctor` (offline readiness checks with opt-in `--live`), plus matching PEP 723 skill
+  scripts (`scripts/{trace,sources,doctor}.py`) and a manager-focused `SKILL.md` playbook.
+- **Full-Pipeline Parameter-Independence Verification**: Extended `construction_value` leak detection and GEPA metric
+  penalties across `PolicyDecompositionSignature`, `evidence.arguments[*].literal`, `complete_when`, `selection`, and
+  `criterion` (`expression`, `condition`, `violation_message`), and removed legacy `pocs/policy_demo/controls_by_rule`.
 - **Standard Packaging & Lightweight Core**: Migrated to standard `src-layout` (`src/vatuta/...`) with PEP 621
   dependency metadata, splitting heavy RAG/ingestion dependencies into optional `vatuta[rag]` extras while keeping
   core CLI + Policy Checker lightweight (`uv tool install vatuta`, `pipx install vatuta`, `uvx vatuta`).

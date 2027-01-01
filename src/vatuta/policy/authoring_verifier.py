@@ -136,35 +136,97 @@ def _is_fixed_schema_literal(schema: Any) -> bool:
     return isinstance(enum_vals, list) and len(enum_vals) == 1
 
 
+def iter_non_fixed_construction_values(
+    parameters: Optional[dict[str, Any]],
+) -> list[tuple[str, str]]:
+    """Return `(param_name, construction_value)` pairs for non-fixed string parameters (len >= 2)."""
+    if not parameters:
+        return []
+    pairs: list[tuple[str, str]] = []
+    for param_name in sorted(parameters):
+        raw_param = parameters[param_name]
+        if isinstance(raw_param, ParameterDeclaration):
+            if not raw_param.has_construction_value or _is_fixed_schema_literal(raw_param.value_schema):
+                continue
+            val = raw_param.construction_value
+        elif isinstance(raw_param, dict):
+            if "construction_value" not in raw_param or _is_fixed_schema_literal(raw_param.get("value_schema")):
+                continue
+            val = raw_param.get("construction_value")
+        else:
+            continue
+        if isinstance(val, str) and len(val) >= 2:
+            pairs.append((param_name, val))
+    return pairs
+
+
+def _find_leaks_in_strings(
+    texts: list[str],
+    parameters: Optional[dict[str, Any]],
+) -> list[tuple[str, str]]:
+    leaks: list[tuple[str, str]] = []
+    if not texts:
+        return leaks
+    for param_name, val in iter_non_fixed_construction_values(parameters):
+        token_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(val)}(?![A-Za-z0-9_])")
+        if any(token_re.search(text) for text in texts):
+            leaks.append((param_name, val))
+    return leaks
+
+
+def find_hardcoded_binding_literals(
+    drafts: list[EvidenceDraft],
+    parameters: Optional[dict[str, Any]] = None,
+) -> list[tuple[str, str, str, str]]:
+    """Return `(evidence_name, arg_name, param_name, literal)` for leaked `construction_value` in literal bindings."""
+    leaks: list[tuple[str, str, str, str]] = []
+    for draft in drafts:
+        for arg_name, binding in draft.arguments.items():
+            if not binding.has_literal or not isinstance(binding.literal, str):
+                continue
+            for param_name, val in _find_leaks_in_strings([binding.literal], parameters):
+                leaks.append((draft.name, arg_name, param_name, val))
+    return leaks
+
+
+def find_hardcoded_expression_literals(
+    expression: str,
+    parameters: Optional[dict[str, Any]] = None,
+) -> list[tuple[str, str]]:
+    """Return `(param_name, literal)` for non-fixed `construction_value` strings inside quoted expression literals."""
+    literals = [match.group(0)[1:-1] for match in _QUOTED_LITERAL.finditer(expression)]
+    return _find_leaks_in_strings(literals, parameters)
+
+
+def find_hardcoded_criterion_values(
+    criterion: Any,
+    parameters: Optional[dict[str, Any]] = None,
+) -> list[tuple[str, str, str]]:
+    """Return `(field, param_name, literal)` for leaked `construction_value` strings in a criterion object."""
+    if not isinstance(criterion, dict):
+        return []
+    leaks: list[tuple[str, str, str]] = []
+    expr = criterion.get("expression")
+    if isinstance(expr, str):
+        for param_name, val in find_hardcoded_expression_literals(expr, parameters):
+            leaks.append(("expression", param_name, val))
+    for field in ("condition", "violation_message"):
+        text = criterion.get(field)
+        if isinstance(text, str):
+            for param_name, val in _find_leaks_in_strings([text], parameters):
+                leaks.append((field, param_name, val))
+    return leaks
+
+
 def find_hardcoded_construction_values(
     declarations: list[EvidenceDeclaration],
     parameters: Optional[dict[str, Any]] = None,
 ) -> list[tuple[str, str, str]]:
     """Return `(evidence_name, param_name, literal)` for `construction_value` strings hardcoded in `complete_when`."""
-    if not parameters:
-        return []
     leaks: list[tuple[str, str, str]] = []
     for decl in declarations:
-        literals = [match.group(0)[1:-1] for match in _QUOTED_LITERAL.finditer(decl.complete_when)]
-        if not literals:
-            continue
-        for param_name in sorted(_referenced_evidence_params(decl)):
-            raw_param = parameters.get(param_name)
-            if isinstance(raw_param, ParameterDeclaration):
-                if not raw_param.has_construction_value or _is_fixed_schema_literal(raw_param.value_schema):
-                    continue
-                val = raw_param.construction_value
-            elif isinstance(raw_param, dict):
-                if "construction_value" not in raw_param or _is_fixed_schema_literal(raw_param.get("value_schema")):
-                    continue
-                val = raw_param.get("construction_value")
-            else:
-                continue
-            if not isinstance(val, str) or len(val) < 2:
-                continue
-            token_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(val)}(?![A-Za-z0-9_])")
-            if any(token_re.search(lit) for lit in literals):
-                leaks.append((decl.name, param_name, val))
+        for param_name, val in find_hardcoded_expression_literals(decl.complete_when, parameters):
+            leaks.append((decl.name, param_name, val))
     return leaks
 
 
@@ -273,6 +335,16 @@ def verify_selection_attempt(
         cases = _validate_selection_cases(selection_tests)
     except (ValidationError, ValueError) as exc:
         return None, "INVALID_CONTROL", f"selection_tests invalid: {exc}"
+
+    sel_leaks = find_hardcoded_expression_literals(selection_expr, parameters)
+    if sel_leaks:
+        param_name, val = sel_leaks[0]
+        return (
+            None,
+            "INVALID_CONTROL",
+            f"selection hardcodes construction_value '{val}' of parameter '{param_name}'. "
+            "Reference `parameters.<name>` (or `$$.parameters.<name>`) instead.",
+        )
 
     keep = referenced_control_parameters([], selection_expr, {})
     for idx, case in enumerate(cases):
@@ -390,6 +462,16 @@ def verify_criterion_attempt(
 ) -> tuple[Optional[ControlDefinition], Optional[str], Optional[str]]:
     """Validate `ControlDefinition`, synthetic `criterion_tests`, and optional live-subject trial."""
     raw_crit = criterion_raw if isinstance(criterion_raw, dict) else {}
+    crit_leaks = find_hardcoded_criterion_values(raw_crit, parameters_raw)
+    if crit_leaks:
+        field_name, param_name, val = crit_leaks[0]
+        return (
+            None,
+            "INVALID_CONTROL",
+            f"criterion.{field_name} hardcodes construction_value '{val}' of parameter '{param_name}'. "
+            "Use `parameters.<name>` in CEL, `{{parameters.<name>}}` in semantic conditions, "
+            "and parameter-agnostic phrasing in violation_message.",
+        )
     keep = referenced_control_parameters(final_evidence, selection_expr, raw_crit)
     pruned_params = {name: value for name, value in parameters_raw.items() if name in keep}
     pruned_tests = prune_test_cases(test_cases_raw, keep)

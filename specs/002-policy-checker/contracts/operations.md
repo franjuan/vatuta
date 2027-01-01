@@ -14,9 +14,10 @@
   - Manages `<id>.yaml` control files (1 file per rule) in a nested directory tree resolved across workspace
     `./.vatuta/controls`, explicit `policy.controls_directory`, legacy `./data/controls`, or XDG
     `~/.local/share/vatuta/controls` (overridable via `--controls-dir` or `--output-dir`).
-  - Exposes 4 CLI subcommands (`vatuta policy query`, `create`, `execute`, `check`), skill installation commands
-    (`vatuta skill list`, `vatuta skill install`), and 3 Agent Skill scripts
-    (`skills/vatuta-policy/scripts/{query,create,execute}.py` with PEP 723 metadata) sharing the exact client handlers.
+  - Exposes CLI subcommands (`vatuta policy query`, `create`, `execute`, `check`, `sources`, `doctor`, `trace`),
+    skill installation commands (`vatuta skill list`, `vatuta skill install`), and 6 Agent Skill scripts
+    (`skills/vatuta-policy/scripts/{query,create,execute,sources,doctor,trace}.py` with PEP 723 metadata) sharing the
+    exact client handlers.
 
 ---
 
@@ -323,6 +324,20 @@ It bypasses eager provider validation. `query` and deterministic `execute` work 
      evidence calls. On a Step 1 or Step 2 failure, return the same `invocation_id`, empty `results`, and the error.
      Write the trace for the steps completed so far.
 
+5. **Read-Only Diagnostics & Traceability (`vatuta policy {trace,sources,doctor}`)**:
+
+   - **`vatuta policy trace <invocation_id_or_uri> [--operation execution|construction] [--stage <name>] [--full]`**:
+     Auto-detects `execution` vs. `construction` for bare IDs; returns `TraceSummaryResult` by default,
+     `TraceStageResult` with `--stage`, or sanitized `InvocationTrace` with `--full`. Exit `0` (ok), `1` (missing
+     trace), `2` (invalid flag/URI or ambiguous ID).
+   - **`vatuta policy sources [--server <name>] [--probe] [--controls-dir <path>]`**:
+     Offline catalog of `policy.evidence_tools`, safeguards, env var presence (names only), and local control counts;
+     `--probe` fetches live `list_tools()` metadata. Exit `0` (ok), `1` (probe error), `2` (invalid input/server).
+   - **`vatuta policy doctor [--live] [--controls-dir <path>] [--trace-dir <path>]`**:
+     Side-effect-free checks for config, `.vatuta/config.yaml`, `secrets.env` mode, R/W storage paths, LLM backends,
+     MCP safeguards/env vars, and Docker daemon (when `docker_stdio` is configured); `--live` adds MCP/LLM checks.
+     Exit `0` (`ok` or `degraded` warning), `1` (`error`), `2` (invalid option).
+
 ---
 
 ## 5. Agent Skill Contract (`skills/vatuta-policy/` — `https://agentskills.io/`)
@@ -339,20 +354,17 @@ Implemented in this feature as a tracked skill directory at `skills/vatuta-polic
 - **`skills/vatuta-policy/SKILL.md`**:
   - YAML frontmatter: `name: vatuta-policy`, `description`, `compatibility`, `metadata`.
   - Portable workflow instructions using installed `vatuta` CLI or `uv` with XDG and `./.vatuta/` workspace paths.
-- **`skills/vatuta-policy/scripts/` (3 Python Scripts with PEP 723 Metadata)**:
+- **`skills/vatuta-policy/scripts/` (6 Python Scripts with PEP 723 Metadata)**:
   - Each script starts with `#!/usr/bin/env python3` and a PEP 723 `# /// script ... # ///` block declaring `vatuta`, and
-    calls the exact same client handler in `src/vatuta/client/policy.py` as `vatuta policy <query|create|execute> --format json`:
-    1. `skills/vatuta-policy/scripts/query.py`:
-       Accepts `--controls-dir`, `--control`, `--id`, `--glob`, metadata filter flags, `--projection`, and
-       `--include-merged-parameters` / `--no-merged-parameters`.
-    2. `skills/vatuta-policy/scripts/create.py`:
-       Accepts `--policy-file` or `--policy-text`, `--policy-id`, `--construction-context`, `--tag`,
-       `--trial-attempts`, and `--output-dir`.
-    3. `skills/vatuta-policy/scripts/execute.py`:
-       Accepts `--controls-dir`, `--control`, `--id`, `--glob`, metadata filter flags, `--parameters`, and
-       `--result-filter` (`violations` | `all`).
-  - All 3 scripts always emit a single JSON object to `stdout`, write logs/progress to `stderr`, and exit with `0`, `1`,
-    or `2`.
+    calls the exact same client handler in `src/vatuta/client/policy.py`:
+    1. `skills/vatuta-policy/scripts/query.py` (`query`)
+    2. `skills/vatuta-policy/scripts/create.py` (`create`)
+    3. `skills/vatuta-policy/scripts/execute.py` (`execute`)
+    4. `skills/vatuta-policy/scripts/sources.py` (`sources`)
+    5. `skills/vatuta-policy/scripts/doctor.py` (`doctor`)
+    6. `skills/vatuta-policy/scripts/trace.py` (`trace`)
+  - All 6 scripts emit JSON on `stdout` (or plain text with `--format text`), write diagnostics to `stderr`, and exit
+    with `0`, `1`, or `2`.
 
 ---
 

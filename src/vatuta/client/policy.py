@@ -11,7 +11,8 @@ import typer
 
 from vatuta.llm.provider import LLMProviderManager
 from vatuta.policy.agent import guided_check
-from vatuta.policy.exit_codes import exit_code_for
+from vatuta.policy.doctor import format_doctor_text, run_policy_doctor
+from vatuta.policy.exit_codes import EXIT_INPUT, EXIT_OK, EXIT_RUNTIME, exit_code_for
 from vatuta.policy.files import query_controls, save_controls
 from vatuta.policy.invocation_context import InvocationContext
 from vatuta.policy.models.client_control_query import ClientControlQuery
@@ -22,6 +23,8 @@ from vatuta.policy.models.policy_execute_request import PolicyExecuteRequest
 from vatuta.policy.models.policy_execute_result import PolicyExecuteResult
 from vatuta.policy.policy_error import PolicyError
 from vatuta.policy.service import PolicyService
+from vatuta.policy.sources_catalog import collect_policy_sources, format_sources_text
+from vatuta.policy.trace_views import TraceOperation, format_trace_text, load_trace_view
 from vatuta.utils.paths import resolve_controls_directory, resolve_trace_directory
 
 app = typer.Typer(help="Create, search, and execute policy controls.")
@@ -43,16 +46,23 @@ def _stderr_stage_progress(_ctx: InvocationContext, stage: Any, event: str) -> N
     typer.echo(f"[{timestamp}] <- {stage.name}{label}: {stage.status} ({stage.duration_ms:.0f}ms)", err=True)
 
 
+_READ_ONLY_COMMANDS = frozenset({"query", "trace", "sources", "doctor"})
+
+
 @app.callback()
 def policy_context(ctx: typer.Context) -> None:
     """Allocate the invocation before command-specific argument validation."""
+    if ctx.invoked_subcommand in _READ_ONLY_COMMANDS:
+        if ctx.invoked_subcommand == "query":
+            invocation = InvocationContext(operation="execution", on_stage_change=_stderr_stage_progress)
+            ctx.meta["policy_invocation"] = invocation
+            typer.echo(f"Policy invocation: {invocation.invocation_id}", err=True)
+        return
     invocation = InvocationContext(
         operation="construction" if ctx.invoked_subcommand == "create" else "execution",
         on_stage_change=_stderr_stage_progress,
     )
     ctx.meta["policy_invocation"] = invocation
-    if ctx.invoked_subcommand == "query":
-        typer.echo(f"Policy invocation: {invocation.invocation_id}", err=True)
 
 
 def _service(ctx: typer.Context) -> PolicyService:
@@ -342,3 +352,100 @@ def query(
     result = query_controls(root, request)
     typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False))
     raise typer.Exit(code=exit_code_for(result.errors))
+
+
+def _resolve_cli_trace_dir(ctx: typer.Context, explicit: Optional[Path]) -> Path:
+    return resolve_trace_directory(
+        explicit=explicit,
+        configured=ctx.obj.config.policy.trace_directory,
+        config_path=getattr(ctx.obj, "config_path", None),
+    )
+
+
+@app.command("trace")
+def trace(
+    ctx: typer.Context,
+    target: str = typer.Argument(..., help="Invocation ID or canonical vatuta://traces/policy/... URI."),
+    operation: Optional[str] = typer.Option(None, "--operation", help="Disambiguate execution or construction."),
+    stage: Optional[str] = typer.Option(None, "--stage", help="Return sanitized detail for one stage name."),
+    full: bool = typer.Option(False, "--full", help="Return the literal sanitized InvocationTrace JSON."),
+    trace_dir: Optional[Path] = typer.Option(None, "--trace-dir"),
+    output_format: str = typer.Option("json", "--format"),
+) -> None:
+    """Read a sanitized policy invocation trace, returning a compact summary by default."""
+    if output_format not in {"json", "text"} or operation not in {None, "execution", "construction"}:
+        err = ErrorDetail(code="INVALID_REQUEST", stage="trace", message="Invalid --format or --operation value.")
+        typer.echo(json.dumps({"errors": [err.model_dump(mode="json")]}, ensure_ascii=False))
+        raise typer.Exit(code=EXIT_INPUT)
+    resolved_dir = _resolve_cli_trace_dir(ctx, trace_dir)
+    op_literal: Optional[TraceOperation] = operation  # type: ignore[assignment]
+    view, errors = load_trace_view(str(resolved_dir), target, operation=op_literal, stage_name=stage, full=full)
+    if output_format == "text":
+        typer.echo(format_trace_text(view))
+    else:
+        typer.echo(json.dumps(view.model_dump(mode="json"), ensure_ascii=False))
+    if errors:
+        code = EXIT_RUNTIME if any(e.code == "TRACE_NOT_FOUND" for e in errors) else EXIT_INPUT
+        raise typer.Exit(code=code)
+    raise typer.Exit(code=EXIT_OK)
+
+
+@app.command("sources")
+def sources(
+    ctx: typer.Context,
+    controls_dir: Optional[Path] = typer.Option(None, "--controls-dir"),
+    server: Optional[str] = typer.Option(None, "--server", help="Inspect only one configured MCP server."),
+    probe: bool = typer.Option(False, "--probe", help="Connect live to ready MCP servers and list tool schemas."),
+    output_format: str = typer.Option("json", "--format"),
+) -> None:
+    """List configured policy evidence MCP servers, safeguards, and optional live tool schemas."""
+    if output_format not in {"json", "text"}:
+        err = ErrorDetail(code="INVALID_REQUEST", stage="sources", message="Format must be json or text.")
+        typer.echo(json.dumps({"errors": [err.model_dump(mode="json")]}, ensure_ascii=False))
+        raise typer.Exit(code=EXIT_INPUT)
+    root = _controls_root(ctx, controls_dir)
+    result = asyncio.run(
+        collect_policy_sources(
+            ctx.obj.config.policy,
+            ctx.obj.config.mcp_servers,
+            root,
+            probe=probe,
+            server_filter=server,
+        )
+    )
+    if output_format == "text":
+        typer.echo(format_sources_text(result))
+    else:
+        typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False))
+    raise typer.Exit(code=exit_code_for(result.errors))
+
+
+@app.command("doctor")
+def doctor(
+    ctx: typer.Context,
+    controls_dir: Optional[Path] = typer.Option(None, "--controls-dir"),
+    trace_dir: Optional[Path] = typer.Option(None, "--trace-dir"),
+    live: bool = typer.Option(False, "--live", help="Also probe ready MCP servers and instantiate DSPy LMs."),
+    output_format: str = typer.Option("json", "--format"),
+) -> None:
+    """Run offline (or --live) readiness checks for policy config, storage, LLMs, and MCP servers."""
+    if output_format not in {"json", "text"}:
+        err = ErrorDetail(code="INVALID_REQUEST", stage="doctor", message="Format must be json or text.")
+        typer.echo(json.dumps({"errors": [err.model_dump(mode="json")]}, ensure_ascii=False))
+        raise typer.Exit(code=EXIT_INPUT)
+    root = _controls_root(ctx, controls_dir)
+    resolved_trace = _resolve_cli_trace_dir(ctx, trace_dir)
+    result = asyncio.run(
+        run_policy_doctor(
+            ctx.obj.config,
+            controls_dir=root,
+            trace_dir=resolved_trace,
+            config_path=getattr(ctx.obj, "config_path", None),
+            live=live,
+        )
+    )
+    if output_format == "text":
+        typer.echo(format_doctor_text(result))
+    else:
+        typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False))
+    raise typer.Exit(code=EXIT_RUNTIME if result.status == "error" else EXIT_OK)

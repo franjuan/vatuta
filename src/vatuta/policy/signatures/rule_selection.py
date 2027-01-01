@@ -29,7 +29,8 @@ class RuleSelectionSignature(dspy.Signature):
     selection: str = dspy.OutputField(
         desc='JSONata expression selecting subjects from root `{"evidence": {<name>: <payload>}, "parameters": {...}}`. '
         "Always access evidence strictly via `evidence.<name>` (never bare `<name>`) and parameters via `parameters.<name>` "
-        "(or `$$.parameters.<name>` inside predicates). Join across relevant evidence sources when needed and project all "
+        "(or `$$.parameters.<name>` inside predicates). Never hardcode `parameters.*.construction_value` literals in "
+        "`selection`. Join across relevant evidence sources when needed and project all "
         "fields required to evaluate the rule (plus string `id` and `descriptive_id`)."
     )
     selection_tests: list[dict[str, Any]] = dspy.OutputField(

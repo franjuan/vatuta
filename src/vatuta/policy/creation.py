@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from vatuta.mcp.config import MCPServerConfig
 from vatuta.metrics.policy_metrics import record_creation_attempt, record_llm_validation_error
 from vatuta.policy.authoring_verifier import (
+    find_hardcoded_binding_literals,
     verify_completeness_attempt,
     verify_criterion_attempt,
     verify_selection_attempt,
@@ -159,6 +160,13 @@ def _validate_evidence_bindings(
                         raise ValueError(
                             f"Parameter '{name}' interpolated into template lacks a restrictive RE2 pattern."
                         )
+    leaks = find_hardcoded_binding_literals(evidence, parameters)
+    if leaks:
+        ev_name, arg_name, param_name, val = leaks[0]
+        raise ValueError(
+            f"Evidence '{ev_name}' argument '{arg_name}' literal hardcodes construction_value '{val}' "
+            f"of parameter '{param_name}'; use parameter or template binding instead."
+        )
 
 
 def _referenced_evidence_params(evidence: list[EvidenceDraft]) -> set[str]:

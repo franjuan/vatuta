@@ -219,11 +219,11 @@ Each metric returns `ScoreWithFeedback(score in [0.0, 1.0], feedback)`:
 | `PolicyDecompositionSignature` | `score_decomposition` | `_rule()` validity (`0.40`) + unique IDs (`0.10`) + `expected_rule_count` match (`0.50`). |
 | `PolicyParametersSignature` | `score_policy_parameters` | `ParameterDeclaration` validity (`0.50`) + `expected_parameters` overlap (`0.50`). |
 | `RuleToolSelectionSignature` | `score_rule_tool_selection` | Authorized pairs (`0.40`) + `expected_tools` F1 overlap (`0.60`). |
-| `RuleEvidenceBindingsSignature` | `score_rule_evidence_bindings` | Binding & RE2 validity (`0.40`) + `live_schemas` match (`0.40`) + `expected_tools` overlap (`0.20`). |
+| `RuleEvidenceBindingsSignature` | `score_rule_evidence_bindings` | Binding/RE2 (`0.40`) + `live_schemas` (`0.40`) + `expected_tools` (`0.20`), capped at `0.40` on `construction_value` leaks. |
 | `EvidenceDiscoverySignature` | `score_discovery` | Valid `run_discovery_query()` results (`0.40`) + `done=True` (`0.30`) + non-truncated (`0.30`). |
-| `EvidenceCompletenessSignature` | `score_completeness` | `_final_evidence()` (`0.20`) + self `completeness_tests` (`0.40`) + `gold_completeness_cases` (`0.40`). |
-| `RuleSelectionSignature` | `score_selection` | Non-empty `selection` (`0.15`) + self `selection_tests` (`0.35`) + `gold_selection_cases` (`0.50`). |
-| `RuleCriterionSignature` | `score_criterion` | Criterion schema (`0.25`) + `compile_cel()` (`0.15`) + self `criterion_tests` (`0.30`) + `gold_subjects` (`0.30`). |
+| `EvidenceCompletenessSignature` | `score_completeness` | `_final_evidence()` (`0.20`) + self (`0.40`) + `gold_completeness_cases` (`0.40`), capped at `0.40` on leaks. |
+| `RuleSelectionSignature` | `score_selection` | Non-empty `selection` (`0.15`) + self (`0.35`) + `gold_selection_cases` (`0.50`), capped at `0.40` on leaks. |
+| `RuleCriterionSignature` | `score_criterion` | Schema + `compile_cel()` (`0.40`) + self (`0.30`) + `gold_subjects` (`0.30`), capped at `0.40` on leaks. |
 | `SemanticCriterionSignature` | `score_semantic_criterion` | Hard invariant (`subject_ref` match + strict `bool` -> else `0.0`); `expected_verdict` (`1.0` vs `0.3`). |
 | `PolicyCheckRuleSelectionSignature` | `score_guided_rule_selection` | `done=True` + F1 score over `expected_control_ids`. |
 | `PolicyCheckParameterExtractionSignature` | `score_parameter_extraction` | Dict type (`0.25`) + `expected_values` exact match (`0.75`) minus `0.15` per hallucinated key. |

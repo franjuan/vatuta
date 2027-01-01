@@ -74,6 +74,14 @@ Run from the repository root after `. pocs/policy_demo/env.sh`.
 
    Both CLI subcommands and the Agent Skill wrapper scripts (`skills/vatuta-policy/scripts/*.py`) accept `--config`.
 
-6. **Trace**: inspect `logs/policy_demo/<invocation_id>/`.
+6. **Diagnostics & Trace**:
+
+   ```bash
+   poetry run vatuta --config pocs/policy_demo/vatuta.demo.yaml policy sources --format text
+   poetry run vatuta --config pocs/policy_demo/vatuta.demo.yaml policy doctor --format text
+   poetry run vatuta --config pocs/policy_demo/vatuta.demo.yaml policy trace <invocation_id> --format text
+   ```
+
+   Raw trace artifacts are written under `logs/policy_demo/{execution|construction}/<invocation_id>/`.
 
 Jira `jira_search` returns `total: -1`, so completeness rules rely on `$count(issues) < limit` for that call.

@@ -331,6 +331,38 @@ information for MCP calls and subprocess errors. Keep free-form tool output out 
 Traces remain in the configured log directory until explicitly deleted. This feature has no retention period setting,
 automatic cleanup, or history-management operation. Interactive progress remains separate from logs and result output.
 
+## Diagnostics, Capabilities & Trace Inspection
+
+Read-only diagnostic subcommands share the same handlers across CLI (`vatuta policy ...`) and PEP 723 Agent Skill
+scripts (`skills/vatuta-policy/scripts/{trace,sources,doctor}.py`), and never allocate or flush new execution traces:
+
+- **`vatuta policy trace <invocation_id_or_uri>`**: Accepts either a bare `<invocation_id>` (auto-detecting
+  `execution` vs. `construction`, or disambiguating via `--operation`) or a canonical `vatuta://traces/policy/...`
+  URI. Returns a token-efficient `TraceSummaryResult` by default (`stage_count`, `error_count`, `total_llm_calls`,
+  per-stage status/duration/errors), with `--stage <name>` for single-stage detail and `--full` for the literal
+  sanitized `InvocationTrace`.
+- **`vatuta policy sources`**: Offline catalog of `policy.evidence_tools` crossed with `mcp_servers`, reporting
+  transport, `check_launch_safeguards` status, required/missing host env var names (never values), and local control
+  usage counts. Opt-in `--probe` connects to ready servers and enriches authorized tools with sanitized `description`
+  and `inputSchema`.
+- **`vatuta policy doctor`**: Side-effect-free pre-flight diagnostics checking config resolution, `.vatuta/config.yaml`
+  overrides, `secrets.env` POSIX `0600` permissions, `controls_dir` / `trace_dir` R/W access (via `os.access` without
+  creating directories), LLM backend credentials, MCP safeguards/env vars, and Docker daemon reachability when
+  `docker_stdio` servers are configured. Opt-in `--live` also probes ready MCP servers and instantiates DSPy LMs.
+
+## Full-Pipeline Authoring Parameter Independence
+
+To prevent demo/trial targets from leaking into reusable controls, authoring enforces parameter-independence across
+every stage via `iter_non_fixed_construction_values()` (`src/vatuta/policy/authoring_verifier.py`):
+
+- **`PolicyDecompositionSignature`**: Keeps `rules[*].description` generic without embedding `construction_context`
+  targets.
+- **`RuleEvidenceBindingsSignature`**: Rejects non-fixed `construction_value` literals inside string `literal`
+  argument bindings (`find_hardcoded_binding_literals`).
+- **`EvidenceCompletenessSignature`**, **`RuleSelectionSignature`**, and **`RuleCriterionSignature`**: Reject quoted
+  `construction_value` literals in `complete_when`, `selection`, and `criterion.expression`, as well as leaked tokens
+  in `criterion.condition` and `criterion.violation_message`.
+
 ## Implementation Design Handoff
 
 The [implementation plan](../../specs/002-policy-checker/plan.md) and

@@ -279,6 +279,9 @@ artifacts load from `src/vatuta/policy/compiled/` by default (overridable via `p
 vatuta policy create --policy-file policy.md --policy-id release --format json
 vatuta policy query --id 'release-*' --format json
 vatuta policy execute --id 'release-*' --parameters '{"repository":"org/repo"}' --format json
+vatuta policy sources --format json            # offline MCP source catalog (--probe for live schemas)
+vatuta policy doctor --format json             # offline readiness checks (--live for MCP/LLM handshake)
+vatuta policy trace <invocation_id> --format json  # compact summary (--stage <name> or --full)
 vatuta policy check "Check the release controls for org/repo" --format json
 ```
 
@@ -286,7 +289,8 @@ Controls and traces follow XDG defaults (`~/.local/share/vatuta/controls` and `~
 automatically stay inside `./.vatuta/controls` and `./.vatuta/traces` when a workspace `.vatuta/` directory exists,
 and preserve legacy `./data/controls` and `./logs/policy` paths in repository checkouts. Pass `--controls-dir`,
 `--output-dir`, `--trace-dir`, or `$VATUTA_HOME` to override. The tracked
-[vatuta-policy Agent Skill](skills/vatuta-policy/SKILL.md) exposes the same query, create, and execute handlers.
+[vatuta-policy Agent Skill](skills/vatuta-policy/SKILL.md) exposes `query`, `execute`, `create`, `sources`,
+`doctor`, and `trace` via the CLI or PEP 723 fallback scripts.
 See [Policy Checker Design](docs/policy-checker/design.md), the
 [DSPy Evaluation & GEPA Optimization Guide](docs/policy-checker/dspy-optimization.md), and the
 [Policy Demo Case Study](pocs/policy_demo/dspy-optimization-case-study.md) for architecture and offline optimization

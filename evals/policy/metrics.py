@@ -4,7 +4,13 @@ from typing import Any
 
 from dspy.teleprompt.gepa.gepa_utils import ScoreWithFeedback
 
-from vatuta.policy.authoring_verifier import _final_evidence, find_hardcoded_construction_values
+from vatuta.policy.authoring_verifier import (
+    _final_evidence,
+    find_hardcoded_binding_literals,
+    find_hardcoded_construction_values,
+    find_hardcoded_criterion_values,
+    find_hardcoded_expression_literals,
+)
 from vatuta.policy.creation import (
     _bindings_from_prediction,
     _parse_parameters,
@@ -175,11 +181,19 @@ def score_rule_evidence_bindings(
         return _fb(0.0, [f"Invalid evidence bindings: {exc}"])
 
     reasons: list[str] = []
+    binding_leaks = find_hardcoded_binding_literals(drafts, params)
+    for ev_name, arg_name, param_name, val in binding_leaks:
+        reasons.append(
+            f"Evidence '{ev_name}' argument '{arg_name}' hardcodes construction_value '{val}' "
+            f"of parameter '{param_name}'."
+        )
     schemas = getattr(gold, "live_schemas", {})
     resolved_args = _resolve_trial_args(params)
     schema_ok = sum(1 for draft in drafts if _check_draft_schema(draft, schemas, resolved_args, reasons))
     expected_tools = set(getattr(gold, "expected_tools", []) or [])
     score = 0.40 + 0.40 * (schema_ok / len(drafts)) + _tool_overlap_score(drafts, expected_tools, reasons)
+    if binding_leaks:
+        score = min(score, 0.40)
     return _fb(score, reasons)
 
 
@@ -333,6 +347,9 @@ def score_selection(
         return _fb(0.1, ["Missing `selection_tests`."])
 
     reasons: list[str] = []
+    sel_leaks = find_hardcoded_expression_literals(expr, getattr(gold, "parameters", None))
+    for param_name, val in sel_leaks:
+        reasons.append(f"selection hardcodes construction_value '{val}' of parameter '{param_name}'.")
     passed_self = sum(1 for idx, raw in enumerate(tests) if _eval_self_selection_case(idx, raw, expr, reasons))
     self_ratio = passed_self / len(tests)
     gold_cases = getattr(gold, "gold_selection_cases", []) or []
@@ -341,7 +358,10 @@ def score_selection(
         gold_ratio = passed_gold / len(gold_cases)
     else:
         gold_ratio = self_ratio
-    return _fb(0.15 + 0.35 * self_ratio + 0.50 * gold_ratio, reasons)
+    score = 0.15 + 0.35 * self_ratio + 0.50 * gold_ratio
+    if sel_leaks:
+        score = min(score, 0.40)
+    return _fb(score, reasons)
 
 
 def _parse_criterion(raw_crit: dict[str, Any]) -> DeterministicCriterion | SemanticCriterion:
@@ -400,6 +420,9 @@ def score_criterion(
             return _fb(0.25, [f"CEL compilation failed: {exc}"])
 
     reasons: list[str] = []
+    crit_leaks = find_hardcoded_criterion_values(raw_crit, getattr(gold, "parameters", None))
+    for field_name, param_name, val in crit_leaks:
+        reasons.append(f"criterion.{field_name} hardcodes construction_value '{val}' of parameter '{param_name}'.")
     passed_self = sum(1 for idx, raw in enumerate(raw_tests) if _eval_self_criterion_case(idx, raw, program, reasons))
     self_ratio = passed_self / len(raw_tests)
     gold_subjects = getattr(gold, "gold_subjects", []) or []
@@ -408,7 +431,10 @@ def score_criterion(
         gold_ratio = passed_gold / len(gold_subjects)
     else:
         gold_ratio = self_ratio
-    return _fb(0.40 + 0.30 * self_ratio + 0.30 * gold_ratio, reasons)
+    score = 0.40 + 0.30 * self_ratio + 0.30 * gold_ratio
+    if crit_leaks:
+        score = min(score, 0.40)
+    return _fb(score, reasons)
 
 
 def score_semantic_criterion(

@@ -19,6 +19,7 @@ class RuleCriterionSignature(dspy.Signature):
     where `subject_paths` is a non-empty list of distinct non-root RFC 6901 JSON Pointers into `subject`, and any
     parameter referenced in `condition` uses `{{parameters.<name>}}` (never bare `parameters.<name>`).
     Do not include extra keys such as `description` inside `criterion`.
+    Never hardcode `parameters.*.construction_value` literals inside `expression`, `condition`, or `violation_message`.
     Only reference fields on `subject` that are actually projected by `selection` and `selection_tests`.
 
     Each entry in `criterion_tests` must be:

@@ -18,7 +18,9 @@ class RuleEvidenceBindingsSignature(dspy.Signature):
     Reuse existing atomic parameters from `catalog` whenever possible. Only declare entries in
     `new_parameters` when `catalog` lacks a required atomic parameter. Every string parameter
     interpolated into a `template` MUST declare a restrictive non-wildcard RE2 `pattern` regex
-    (or `enum`/`const`) in `value_schema` and must not allow `null`.
+    (or `enum`/`const`) in `value_schema` and must not allow `null`. Never hardcode a parameter's
+    `construction_value` (or example target from `construction_context`) inside a `literal` binding;
+    bind it via `{"parameter": "<name>"}` or `{"template": "..."}`.
     """
 
     rule: dict[str, Any] = dspy.InputField(desc="Atomic policy rule and source excerpt.")

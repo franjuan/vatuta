@@ -17,7 +17,7 @@ from vatuta.policy.files import save_controls
 from vatuta.policy.models.control_definition import ControlDefinition
 
 
-@pytest.mark.parametrize("command", ["query", "create", "execute"])
+@pytest.mark.parametrize("command", ["query", "create", "execute", "sources", "doctor", "trace"])
 def test_skill_script_has_pep723_and_delegates(command: str) -> None:
     """Each script declares Python compatibility, vatuta-only PEP 723 deps, and invokes the CLI."""
     import re
@@ -45,7 +45,7 @@ def test_skill_metadata_describes_policy_workflow() -> None:
     assert "~/.config/vatuta/config.yaml" in content
 
 
-@pytest.mark.parametrize("command", ["query", "create", "execute"])
+@pytest.mark.parametrize("command", ["query", "create", "execute", "sources", "doctor", "trace"])
 def test_skill_script_passes_arguments_to_shared_cli(command: str) -> None:
     """Arguments reach the same CLI handler without a second implementation."""
     script = Path("skills/vatuta-policy/scripts") / f"{command}.py"
@@ -54,7 +54,7 @@ def test_skill_script_passes_arguments_to_shared_cli(command: str) -> None:
     app.assert_called_once_with(args=["policy", command, "--format", "json"])
 
 
-@pytest.mark.parametrize("command", ["query", "create", "execute"])
+@pytest.mark.parametrize("command", ["query", "create", "execute", "sources", "doctor", "trace"])
 def test_skill_script_forwards_root_config_option_before_policy(command: str) -> None:
     """Root CLI options such as --config and --verbose are hoisted ahead of `policy`."""
     script = Path("skills/vatuta-policy/scripts") / f"{command}.py"
@@ -268,30 +268,32 @@ def test_vatuta_skill_list_and_install(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     runner = CliRunner()
 
-    listed = runner.invoke(app, ["skill", "list", "--format", "json"])
-    assert listed.exit_code == 0, listed.output
-    skills_data = json.loads(listed.stdout)["skills"]
-    assert [item["name"] for item in skills_data] == ["vatuta-policy"]
+    with patch("vatuta.client.client.setup_logging"):
+        listed = runner.invoke(app, ["skill", "list", "--format", "json"])
+        assert listed.exit_code == 0, listed.output
+        skills_data = json.loads(listed.stdout)["skills"]
+        assert [item["name"] for item in skills_data] == ["vatuta-policy"]
 
-    default_install = runner.invoke(app, ["skill", "install", "--format", "json"])
-    assert default_install.exit_code == 0, default_install.output
-    dest = tmp_path / "home" / ".agents" / "skills" / "vatuta-policy"
-    assert (dest / "SKILL.md").is_file()
-    assert (dest / "scripts" / "query.py").is_file()
+        default_install = runner.invoke(app, ["skill", "install", "--format", "json"])
+        assert default_install.exit_code == 0, default_install.output
+        dest = tmp_path / "home" / ".agents" / "skills" / "vatuta-policy"
+        assert (dest / "SKILL.md").is_file()
+        for name in ("query", "create", "execute", "sources", "doctor", "trace"):
+            assert (dest / "scripts" / f"{name}.py").is_file()
 
-    no_force = runner.invoke(app, ["skill", "install"])
-    assert no_force.exit_code == 1
+        no_force = runner.invoke(app, ["skill", "install"])
+        assert no_force.exit_code == 1
 
-    forced = runner.invoke(app, ["skill", "install", "--force"])
-    assert forced.exit_code == 0
+        forced = runner.invoke(app, ["skill", "install", "--force"])
+        assert forced.exit_code == 0
 
-    project_claude = runner.invoke(app, ["skill", "install", "--project", "--target", "claude"])
-    assert project_claude.exit_code == 0
-    assert (tmp_path / ".claude" / "skills" / "vatuta-policy" / "SKILL.md").is_file()
+        project_claude = runner.invoke(app, ["skill", "install", "--project", "--target", "claude"])
+        assert project_claude.exit_code == 0
+        assert (tmp_path / ".claude" / "skills" / "vatuta-policy" / "SKILL.md").is_file()
 
-    explicit_dir = runner.invoke(app, ["skill", "install", "--dir", str(tmp_path / "custom")])
-    assert explicit_dir.exit_code == 0
-    assert (tmp_path / "custom" / "vatuta-policy" / "SKILL.md").is_file()
+        explicit_dir = runner.invoke(app, ["skill", "install", "--dir", str(tmp_path / "custom")])
+        assert explicit_dir.exit_code == 0
+        assert (tmp_path / "custom" / "vatuta-policy" / "SKILL.md").is_file()
 
-    missing = runner.invoke(app, ["skill", "install", "nonexistent"])
-    assert missing.exit_code == 2
+        missing = runner.invoke(app, ["skill", "install", "nonexistent"])
+        assert missing.exit_code == 2
