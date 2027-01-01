@@ -148,13 +148,10 @@ write_sandbox_files() {
   extract_skill_from_wheel "${wheel}" "${ws_audit}/.codex/skills/vatuta-policy"
 
   cat > "${cfg_dir}/config.yaml" <<YAML
-rag:
-  llm_backends:
-    demo:
-      model: "openai/gpt-6-luna"
-      max_tokens: 32768
-  router_backend: "demo"
-  generator_backend: "demo"
+llm_backends:
+  demo:
+    model: "openai/gpt-6-luna"
+    max_tokens: 32768
 
 mcp_servers:
   github:

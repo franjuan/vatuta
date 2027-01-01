@@ -72,12 +72,16 @@ def _service(ctx: typer.Context) -> PolicyService:
 
     def model(role: str) -> object:
         nonlocal provider
-        if config.rag is None:
-            raise ValueError("LLM configuration ('rag:' section) is required for this command.")
-        backend = config.policy.creation_backend if role == "creation" else config.policy.evaluation_backend
-        backend = backend or config.rag.generator_backend
+        if not config.llm_backends:
+            raise ValueError("LLM configuration ('llm_backends:' section) is required for this command.")
+        backend = config.resolve_policy_backend(role)
+        if backend is None:
+            raise ValueError(
+                f"Unable to select an LLM backend for policy role '{role}'. "
+                f"Set 'policy.{role}_backend' when multiple 'llm_backends' are configured."
+            )
         if provider is None:
-            provider = LLMProviderManager(config.rag)
+            provider = LLMProviderManager(config.llm_backends)
         if backend not in validated:
             provider.validate_backends(backend, diagnostics_logger=logging.getLogger("vatuta.policy.provider"))
             validated.add(backend)

@@ -4,7 +4,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from vatuta.models.config import LLMBackendConfig, RagConfig
+from vatuta.models.config import LLMBackendConfig, RagConfig, VatutaConfig
 
 
 class TestLLMConfig(unittest.TestCase):
@@ -107,3 +107,21 @@ class TestLLMConfig(unittest.TestCase):
                 generator_backend="non_existent_generator",
             )
         self.assertIn("generator_backend", str(ctx.exception))
+
+    def test_vatuta_config_top_level_llm_backends_shared_with_rag_and_policy(self) -> None:
+        """Verify top-level llm_backends decouples shared backends from rag role bindings."""
+        cfg = VatutaConfig.model_validate(
+            {
+                "llm_backends": {
+                    "gemini_flash": {"model": "gemini/gemini-3.8-flash"},
+                    "gemini_pro": {"model": "gemini/gemini-3.1-pro-preview"},
+                },
+                "policy": {"creation_backend": "gemini_pro", "evaluation_backend": "gemini_flash"},
+                "rag": {"router_backend": "gemini_flash", "generator_backend": "gemini_pro"},
+            }
+        )
+        self.assertEqual(set(cfg.llm_backends), {"gemini_flash", "gemini_pro"})
+        assert cfg.rag is not None
+        self.assertEqual(cfg.rag.router_backend, "gemini_flash")
+        self.assertEqual(cfg.resolve_policy_backend("creation"), "gemini_pro")
+        self.assertEqual(cfg.resolve_policy_backend("evaluation"), "gemini_flash")

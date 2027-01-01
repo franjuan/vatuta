@@ -117,13 +117,10 @@ export DOCKER_HOST="unix:///nonexistent/docker.sock"
 Write `${XDG_CONFIG_HOME}/vatuta/config.yaml` with `streamable_http` MCP entries:
 
 ```yaml
-rag:
-  llm_backends:
-    demo:
-      model: "openai/gpt-6-luna"
-      max_tokens: 32768
-  router_backend: "demo"
-  generator_backend: "demo"
+llm_backends:
+  demo:
+    model: "openai/gpt-6-luna"
+    max_tokens: 32768
 
 mcp_servers:
   github:

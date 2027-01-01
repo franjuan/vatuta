@@ -129,10 +129,12 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = ConfigLoader.load(str(args.config))
-    if cfg.rag is None:
-        raise ValueError("Configuration must define a `rag:` section for DSPy optimization.")
-    manager = LLMProviderManager(cfg.rag)
-    backend = cfg.policy.creation_backend or cfg.rag.generator_backend
+    if not cfg.llm_backends:
+        raise ValueError("Configuration must define an `llm_backends:` section for DSPy optimization.")
+    manager = LLMProviderManager(cfg.llm_backends)
+    backend = cfg.resolve_policy_backend("creation")
+    if backend is None:
+        raise ValueError("Set `policy.creation_backend` when multiple `llm_backends` are configured.")
     task_lm = manager.get_dspy_lm(backend, role="eval")
     reflection_lm = manager.get_dspy_lm(backend, role="reflection")
 

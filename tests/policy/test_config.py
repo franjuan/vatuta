@@ -54,11 +54,17 @@ def test_fixture_and_pre_feature_config_load(tmp_path: Path) -> None:
 
 
 def test_policy_only_config_loads_without_qdrant_sources_or_rag(tmp_path: Path) -> None:
-    """Policy-only configurations do not require dummy qdrant, sources, or rag sections."""
+    """Policy-only configurations use top-level llm_backends without requiring qdrant, sources, or rag."""
     minimal = tmp_path / "policy-only.yaml"
-    minimal.write_text("policy:\n  controls_directory: /tmp/controls\n", encoding="utf-8")
+    minimal.write_text(
+        "llm_backends:\n  gemini_pro: {model: gemini/gemini-3.1-pro-preview}\n"
+        "policy:\n  controls_directory: /tmp/controls\n",
+        encoding="utf-8",
+    )
     loaded = ConfigLoader.load(str(minimal))
     assert loaded.qdrant is None
     assert loaded.rag is None
+    assert set(loaded.llm_backends) == {"gemini_pro"}
+    assert loaded.resolve_policy_backend("creation") == "gemini_pro"
     assert loaded.sources.slack == {}
     assert loaded.policy.controls_directory == "/tmp/controls"

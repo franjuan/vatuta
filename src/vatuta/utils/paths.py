@@ -97,7 +97,8 @@ def _load_workspace_overrides(workspace: Path = _WORKSPACE_DIR) -> Optional[Work
     except Exception as exc:
         raise ValueError(
             "Workspace .vatuta/config.yaml may only set 'controls_directory' and 'trace_directory'; "
-            "privileged settings (mcp_servers, rag, sources, env_passthrough, headers_from_env, api_base) are forbidden."
+            "privileged settings (llm_backends, mcp_servers, rag, sources, env_passthrough, headers_from_env, api_base) "
+            "are forbidden."
         ) from exc
     _validate_workspace_paths(workspace, overrides)
     return overrides

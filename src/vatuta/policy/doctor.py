@@ -109,45 +109,47 @@ def _check_config_and_secrets(config_path: Optional[Path]) -> list[DoctorCheckIt
     return items
 
 
+def _check_single_llm_role(provider: LLMProviderManager, config: VatutaConfig, role: str) -> DoctorCheckItem:
+    backend = config.resolve_policy_backend(role)
+    if backend is None:
+        return DoctorCheckItem(
+            id=f"llm_{role}",
+            category="llm",
+            status="error",
+            message=f"Multiple 'llm_backends' configured without an explicit 'policy.{role}_backend'.",
+            remediation=f"Set 'policy.{role}_backend' to one of: {', '.join(config.llm_backends)}.",
+        )
+    try:
+        provider.validate_backends(backend, diagnostics_logger=logger)
+        return DoctorCheckItem(
+            id=f"llm_{role}",
+            category="llm",
+            status="ok",
+            message=f"LLM backend '{backend}' for role '{role}' is valid and credentials are present.",
+        )
+    except LLMConfigurationError as exc:
+        return DoctorCheckItem(
+            id=f"llm_{role}",
+            category="llm",
+            status="error",
+            message=redact_text(str(exc)),
+            remediation=f"Set the missing API key env var or fix 'llm_backends.{backend}' in config.",
+        )
+
+
 def _check_llm_backends(config: VatutaConfig) -> list[DoctorCheckItem]:
-    if config.rag is None:
+    if not config.llm_backends:
         return [
             DoctorCheckItem(
                 id="llm_config",
                 category="llm",
                 status="warning",
-                message="No 'rag:' section configured; 'query' and 'sources' work, but 'create'/'execute' need an LLM.",
-                remediation="Add a 'rag.llm_backends' section and set policy.creation_backend / evaluation_backend.",
+                message="No 'llm_backends:' configured; 'query' and 'sources' work, but 'create'/'execute' need an LLM.",
+                remediation="Add a top-level 'llm_backends:' section and set policy.creation_backend / evaluation_backend.",
             )
         ]
-    roles = {
-        "creation": config.policy.creation_backend or config.rag.generator_backend,
-        "evaluation": config.policy.evaluation_backend or config.rag.generator_backend,
-    }
-    provider = LLMProviderManager(config.rag)
-    items: list[DoctorCheckItem] = []
-    for role, backend in roles.items():
-        try:
-            provider.validate_backends(backend, diagnostics_logger=logger)
-            items.append(
-                DoctorCheckItem(
-                    id=f"llm_{role}",
-                    category="llm",
-                    status="ok",
-                    message=f"LLM backend '{backend}' for role '{role}' is valid and credentials are present.",
-                )
-            )
-        except LLMConfigurationError as exc:
-            items.append(
-                DoctorCheckItem(
-                    id=f"llm_{role}",
-                    category="llm",
-                    status="error",
-                    message=redact_text(str(exc)),
-                    remediation=f"Set the missing API key env var or fix 'llm_backends.{backend}' in config.",
-                )
-            )
-    return items
+    provider = LLMProviderManager(config.llm_backends)
+    return [_check_single_llm_role(provider, config, role) for role in ("creation", "evaluation")]
 
 
 def _check_docker_daemon(
@@ -227,16 +229,13 @@ def _checks_from_sources(sources_servers: list[Any]) -> list[DoctorCheckItem]:
 
 
 def _check_live_llm(config: VatutaConfig) -> list[DoctorCheckItem]:
-    if config.rag is None:
+    if not config.llm_backends:
         return []
-    provider = LLMProviderManager(config.rag)
-    roles = {
-        "creation": config.policy.creation_backend or config.rag.generator_backend,
-        "evaluation": config.policy.evaluation_backend or config.rag.generator_backend,
-    }
+    provider = LLMProviderManager(config.llm_backends)
+    roles = {role: config.resolve_policy_backend(role) for role in ("creation", "evaluation")}
     items: list[DoctorCheckItem] = []
     for role, backend in roles.items():
-        if backend not in config.rag.llm_backends:
+        if backend is None or backend not in config.llm_backends:
             continue
         try:
             provider.get_dspy_lm(backend, role=role, diagnostics_logger=logger)

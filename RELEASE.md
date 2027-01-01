@@ -10,51 +10,76 @@ All notable changes to the Vatuta project are documented in this file.
   `vatuta-policy` Agent Skill (`skills/vatuta-policy/`). Built on a stateless `PolicyService` contract with Pydantic v2
   models, atomic YAML persistence without overwrites, `ClientControlQuery` filtering and parameter merging, and a
   guided 2-step `vatuta policy check` flow.
+- **Dual Evaluation Modes**: Support deterministic CEL criteria and correlated semantic LLM criteria
+  (`SemanticCriterionSignature`) with JSON Pointer projection and HTML script stripping.
 - **Policy Diagnostics & Traceability**: Added read-only `vatuta policy trace` (auto-detecting execution/construction
   with compact summary by default, `--stage`, and `--full`), `vatuta policy sources` (offline catalog with opt-in
   `--probe`), and `vatuta policy doctor` (offline readiness checks with opt-in `--live`), plus matching PEP 723 skill
   scripts (`scripts/{trace,sources,doctor}.py`) and a manager-focused `SKILL.md` playbook.
-- **Full-Pipeline Parameter-Independence Verification**: Extended `construction_value` leak detection and GEPA metric
-  penalties across `PolicyDecompositionSignature`, `evidence.arguments[*].literal`, `complete_when`, `selection`, and
-  `criterion` (`expression`, `condition`, `violation_message`), and removed legacy `pocs/policy_demo/controls_by_rule`.
-- **Standard Packaging & Lightweight Core**: Migrated to standard `src-layout` (`src/vatuta/...`) with PEP 621
-  dependency metadata, splitting heavy RAG/ingestion dependencies into optional `vatuta[rag]` extras while keeping
-  core CLI + Policy Checker lightweight (`uv tool install vatuta`, `pipx install vatuta`, `uvx vatuta`).
+- **Pre-Running / Remote MCP Support (`streamable_http`)**: Added `MCPHttpConfig` (`transport: streamable_http`) with
+  HTTPS/loopback safeguards, env-var-only header/token references, and lazy `docker` imports so agents can execute
+  policies against already-running MCP servers without `/var/run/docker.sock`.
 - **Universal Skill Distribution**: Bundled `skills/vatuta-policy/` inside the wheel, added `vatuta skill list` and
   `vatuta skill install`, updated skill scripts with PEP 723 `vatuta` dependencies, and added automated PyPI
   publishing via `.github/workflows/release.yml` (OIDC Trusted Publishing).
+- **End-to-End Control Validation & GEPA Optimization**: Replaced fragile one-shot prompting with a validated,
+  self-improving authoring pipeline designed to guarantee **reusable, trustworthy controls** across teams and projects:
+  - **Parameter-Independence Verification**: Full-pipeline `construction_value` leak detection and metric penalties
+    prevent creation-time sample values from being hardcoded into generated controls across
+    `PolicyDecompositionSignature`, `evidence.arguments[*].literal`, `complete_when`, `selection`, and `criterion`
+    (`expression`, `condition`, `violation_message`), removing legacy `pocs/policy_demo/controls_by_rule`.
+  - **GEPA Prompt Optimization & Repair Mining**: Split authoring into 11 atomic DSPy signatures with embedded JSONata
+    reference and `PolicyChatAdapter`, stage-local self-repair (`policy.authoring_max_retries`),
+    `PolicyProgramRegistry` (`policy.compiled_prompts_dir`), evaluation snapshots (`policy.capture_eval_dir`),
+    `--mine-repairs` trajectory mining, and offline `GEPA` optimization in `evals/policy/` that turns real failures
+    into measurable prompt regressions and improvements. Demonstrated in `pocs/policy_demo/` with the optimization
+    case study and interactive skill demo (`skill-demo.md`, `simulate_skill_demo.sh`, `mcp_http_servers.sh`,
+    `recordings/`).
 - **Cross-Session XDG & Workspace Storage**: Added `vatuta.utils.paths` supporting XDG defaults
   (`~/.config/vatuta/`, `~/.local/share/vatuta/controls`, `~/.local/state/vatuta/traces`), strict-workspace
   `./.vatuta/` mode (and `$VATUTA_HOME`), optional `0600` `secrets.env` loading, and backwards-compatible repo-local
   fallback (`./config/vatuta.yaml`, `./data/controls`, `./logs/policy`).
-- **Pre-Running / Remote MCP Support (`streamable_http`)**: Added `MCPHttpConfig` (`transport: streamable_http`) with
-  HTTPS/loopback safeguards, env-var-only header/token references, and lazy `docker` imports so agents can execute
-  policies against already-running MCP servers without `/var/run/docker.sock`.
-- **Dual Evaluation Modes**: Support deterministic CEL criteria and correlated semantic LLM criteria
-  (`SemanticCriterionSignature`) with JSON Pointer projection and HTML script stripping.
+- **Standard Packaging & Lightweight Core**: Migrated to standard `src-layout` (`src/vatuta/...`) with PEP 621
+  dependency metadata, splitting heavy RAG/ingestion dependencies into optional `vatuta[rag]` extras while keeping
+  core CLI + Policy Checker lightweight (`uv tool install vatuta`, `pipx install vatuta`, `uvx vatuta`).
+- **Evidence Safeguards**: Enforce read-only MCP launch safeguards, exact `policy.evidence_tools` allowlisting, live
+  JSON Schema argument validation, per-call response caching, strict boolean `complete_when` checks, bounded JSONata
+  selection with unique subject identity validation, and RE2 parameter pattern constraints.
 - **Diagnostics & Observability**: Persist redacted construction and execution traces (`vatuta://traces/policy/...`)
   recording stage outcomes and `llm_calls` metadata (`call_id`, `prompt_version`, `demo_count`, `validation`), emit
   per-signature Prometheus policy metrics, report structured per-control errors and exit codes, and isolate MCP
   container stderr via `safe_stderr_sink`.
-- **Evidence Safeguards**: Enforce read-only MCP launch safeguards, exact `policy.evidence_tools` allowlisting, live
-  JSON Schema argument validation, per-call response caching, strict boolean `complete_when` checks, bounded JSONata
-  selection with unique subject identity validation, and RE2 parameter pattern constraints.
-- **DSPy Pipeline & Offline Optimization**: Split authoring into 11 atomic signatures with embedded JSONata reference
-  and `PolicyChatAdapter`, added stage-local self-repair (`policy.authoring_max_retries`), `PolicyProgramRegistry`
-  (`policy.compiled_prompts_dir`), evaluation snapshots (`policy.capture_eval_dir`), `--mine-repairs` trajectory
-  mining, `GEPA` optimization in `evals/policy/`, and the `pocs/policy_demo/` case study and interactive skill demo
-  (`skill-demo.md`, `simulate_skill_demo.sh`, `mcp_http_servers.sh`, `recordings/`).
 - **Documentation**: Added `docs/policy-checker/` (`design.md`, `glossary.md`, `dspy-optimization.md`, `interview.md`,
-  and `adr-001` through `adr-021`), and updated `docs/models.md`, `docs/observability.md`, and `README.md`.
+  and `adr-001` through `adr-021`) and `docs/rag_architecture.md`, and updated `docs/models.md`,
+  `docs/observability.md`, `docs/mcp.md`, `docs/entity_manager.md`, `docs/integrations.md`, `docs/qdrant_setup.md`,
+  `CONTRIBUTING.md`, `AGENTS.md`, and `README.md`.
 
 ### Changed
 
+- **LLM Provider & Gemini 3.6+ Compatibility**: Made `LLMBackendConfig.temperature` optional (default `None`, omitted
+  from requests when unset for Gemini 3.6+ models) in `src/vatuta/models/config.py` and `config/vatuta.yaml.example`,
+  and stopped forwarding `role` inside request `metadata` in `LLMProviderManager.get_dspy_lm` because the Gemini API
+  rejects it as an unknown field.
+- **Top-Level `llm_backends` & Optional RAG Sections**: Promoted `llm_backends` to a shared top-level configuration key
+  in `VatutaConfig` (preserving backwards compatibility with legacy `rag.llm_backends`) so `rag:` holds only RAG role
+  bindings (`router_backend`, `generator_backend`), made `rag`, `qdrant`, and `sources` optional for policy-only
+  setups, and added automatic `name` injection from dictionary keys in `mcp_servers`.
 - **Selective Provider Initialization**: Policy commands validate and initialize only the LLM backends needed for the
   requested operation (`creation_backend` / `evaluation_backend`); `policy query` requires no LLM credentials.
 - **Policy Configuration**: Added the `policy:` configuration block to `config/vatuta.yaml.example` and
   `src/vatuta/models/config.py` covering storage directories, evidence tools, trial/repair budgets, and prompt
   artifacts.
-- **Dependencies**: Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3`, and LangGraph to `1.3.6`.
+- **Project Constitution (`v3.0.0`)**: Updated `.specify/memory/constitution.md` to version `3.0.0`.
+- **Logging & CI Packaging Updates**: Updated `config/logging.yaml` loggers from `src` to `vatuta` with a dedicated
+  `policy_stderr` handler for `vatuta.policy`, updated `justfile` and CI workflows (`ci.yml`, `weekly.yml`) to use
+  `poetry install --all-extras` and `--cov=vatuta`, and added PEP 621 dependency parsing to `justfile`.
+- **Dependencies**: Updated the locked versions of DSPy to `3.5.1`, LangChain to `1.5.3`, and LangGraph to `1.3.6`;
+  raised `typer` to `>=0.34.0,<1.0.0` and moved `pydocstyle` to the `dev` dependency group.
+
+### Removed
+
+- **Legacy `bedrock` CLI Entrypoint**: Removed the `bedrock = "pocs.bedrock_tool:main"` console script from
+  `pyproject.toml`.
 
 ### Fixed
 
@@ -67,6 +92,9 @@ All notable changes to the Vatuta project are documented in this file.
 - **PEP 723 Script Auditing**: Added `scripts/audit_pep723.py` and integrated it into `just pip-audit`,
   `.pre-commit-config.yaml`, `.github/workflows/ci.yml`, and `.github/workflows/weekly.yml` so external dependencies
   declared in PEP 723 inline script metadata are also audited by `pip-audit`.
+- **Audit Ignore List (`.pip-audit-ignore`)**: Removed resolved `CVE-2025-3000` (`torch`) and added temporary
+  exclusions for unpatched `orjson 3.13.0` (`PYSEC-2026-4403` through `PYSEC-2026-4406`) and `pillow 13.0.0`
+  (`CVE-2026-137940`).
 - Updated `transformers` from `5.22.2` to `5.27.1` to address CVE-2026-145808.
 - Raised the `fastembed` constraint to `^0.10` and updated `langchain-huggingface` to `1.3.0` and `litellm` to
   `1.115.1` to allow the upgrade to `huggingface-hub` `2.8.0` and Transformers `5.27.1`.

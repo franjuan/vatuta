@@ -80,9 +80,8 @@ class RagConfig(BaseModel):
     """Configuration for RAG (Retrieval-Augmented Generation) system."""
 
     llm_backends: Dict[str, LLMBackendConfig] = Field(
-        ...,
-        min_length=1,
-        description="Registry of configured LLM backends",
+        default_factory=dict,
+        description="Registry of configured LLM backends (inherited from top-level llm_backends or legacy rag block)",
     )
     router_backend: str = Field(
         ...,
@@ -96,6 +95,8 @@ class RagConfig(BaseModel):
     @model_validator(mode="after")
     def validate_backend_bindings(self) -> "RagConfig":
         """Validate that router_backend and generator_backend exist in llm_backends."""
+        if not self.llm_backends:
+            raise ValueError("llm_backends must define at least one backend (at top level or under rag).")
         available = list(self.llm_backends.keys())
         if self.router_backend not in self.llm_backends:
             raise ValueError(
@@ -157,10 +158,32 @@ class QdrantConfig(BaseModel):
     )
 
 
+def _sync_raw_llm_backends(data: dict[str, Any]) -> dict[str, Any]:
+    """Synchronize top-level `llm_backends` and legacy `rag.llm_backends` in raw config dicts."""
+    top_backends = data.get("llm_backends")
+    rag_block = data.get("rag")
+    rag_backends = rag_block.get("llm_backends") if isinstance(rag_block, dict) else None
+    merged: dict[str, Any] = {}
+    if isinstance(rag_backends, dict):
+        merged.update(rag_backends)
+    if isinstance(top_backends, dict):
+        merged.update(top_backends)
+    if not merged:
+        return data
+    updated = {**data, "llm_backends": merged}
+    if isinstance(rag_block, dict):
+        updated["rag"] = {**rag_block, "llm_backends": merged}
+    return updated
+
+
 class VatutaConfig(BaseModel):
     """Main configuration for Vatuta application."""
 
-    rag: Optional[RagConfig] = Field(default=None, description="LLM and RAG configuration")
+    llm_backends: Dict[str, LLMBackendConfig] = Field(
+        default_factory=dict,
+        description="Shared registry of configured LLM backends",
+    )
+    rag: Optional[RagConfig] = Field(default=None, description="Optional RAG role assignments")
     qdrant: Optional[QdrantConfig] = Field(default=None, description="Qdrant configuration (required for RAG commands)")
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     entities_manager: EntityManagerConfig = Field(default_factory=EntityManagerConfig)
@@ -169,17 +192,47 @@ class VatutaConfig(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _inject_mcp_server_names(cls, data: Any) -> Any:
-        """Populate each mcp_servers entry's `name` from its dictionary key when omitted."""
-        if isinstance(data, dict) and isinstance(data.get("mcp_servers"), dict):
+    def _inject_defaults_and_backends(cls, data: Any) -> Any:
+        """Populate `mcp_servers` entry names and synchronize top-level/legacy `llm_backends`."""
+        if not isinstance(data, dict):
+            return data
+        result = _sync_raw_llm_backends(data)
+        if isinstance(result.get("mcp_servers"), dict):
             servers = {}
-            for server_name, server_cfg in data["mcp_servers"].items():
+            for server_name, server_cfg in result["mcp_servers"].items():
                 if isinstance(server_cfg, dict) and "name" not in server_cfg:
                     servers[server_name] = {"name": server_name, **server_cfg}
                 else:
                     servers[server_name] = server_cfg
-            data = {**data, "mcp_servers": servers}
-        return data
+            result = {**result, "mcp_servers": servers}
+        return result
+
+    @model_validator(mode="after")
+    def _sync_model_llm_backends(self) -> "VatutaConfig":
+        """Propagate `rag.llm_backends` to top-level `llm_backends` on direct model instantiation."""
+        if not self.llm_backends and self.rag is not None:
+            self.llm_backends = dict(self.rag.llm_backends)
+        elif self.llm_backends and self.rag is not None and not self.rag.llm_backends:
+            self.rag.llm_backends = dict(self.llm_backends)
+        return self
+
+    def resolve_policy_backend(self, role: str) -> Optional[str]:
+        """Resolve the LLM backend key for a Policy Checker role ('creation' or 'evaluation').
+
+        Args:
+            role: Policy LLM role ('creation' or 'evaluation').
+
+        Returns:
+            Configured backend name, or None when ambiguous / unconfigured.
+        """
+        explicit = self.policy.creation_backend if role == "creation" else self.policy.evaluation_backend
+        if explicit:
+            return explicit
+        if self.rag is not None:
+            return self.rag.generator_backend
+        if len(self.llm_backends) == 1:
+            return next(iter(self.llm_backends))
+        return None
 
 
 class ConfigLoader:

@@ -2,14 +2,15 @@
 
 import logging
 import os
-from typing import Any, Dict, Optional, Tuple
+from collections.abc import Mapping
+from typing import Any, Dict, Optional, Tuple, Union
 
 import dspy
 import litellm
 
 from vatuta.llm.errors import LLMConfigurationError
 from vatuta.metrics.llm_metrics import VatutaMetricsLogger
-from vatuta.models.config import RagConfig
+from vatuta.models.config import LLMBackendConfig, RagConfig
 
 logger = logging.getLogger(__name__)
 
@@ -17,13 +18,15 @@ logger = logging.getLogger(__name__)
 class LLMProviderManager:
     """Manages lifecycle, validation, and instantiation of LLM backends."""
 
-    def __init__(self, config: RagConfig) -> None:
-        """Initialize provider manager with validated RAG configuration.
+    def __init__(self, config: Union[RagConfig, Mapping[str, LLMBackendConfig]]) -> None:
+        """Initialize provider manager with LLM backend definitions.
 
         Args:
-            config: Validated RAG configuration containing llm_backends.
+            config: Validated `llm_backends` mapping or `RagConfig` containing `llm_backends`.
         """
-        self.config = config
+        self.llm_backends: dict[str, LLMBackendConfig] = (
+            dict(config.llm_backends) if isinstance(config, RagConfig) else dict(config)
+        )
         self._cached_lms: Dict[Tuple[str, str], dspy.LM] = {}
         self._setup_metrics_callback()
 
@@ -56,10 +59,10 @@ class LLMProviderManager:
         Raises:
             LLMConfigurationError: If any backend has invalid configuration or missing credentials.
         """
-        if backend_name is not None and backend_name not in self.config.llm_backends:
+        if backend_name is not None and backend_name not in self.llm_backends:
             raise LLMConfigurationError(f"Backend '{backend_name}' not found in llm_backends.")
         selected_backend = backend_name
-        backends = self.config.llm_backends.items()
+        backends = self.llm_backends.items()
         for backend_name, backend_conf in backends:
             if backend_name != selected_backend and selected_backend is not None:
                 continue
@@ -108,8 +111,8 @@ class LLMProviderManager:
         Raises:
             LLMConfigurationError: If backend_name is not configured.
         """
-        if backend_name not in self.config.llm_backends:
-            available = ", ".join(self.config.llm_backends.keys())
+        if backend_name not in self.llm_backends:
+            available = ", ".join(self.llm_backends.keys())
             raise LLMConfigurationError(
                 f"Backend '{backend_name}' not found in llm_backends. Configured backends: {available}"
             )
@@ -118,7 +121,7 @@ class LLMProviderManager:
         if cache_key in self._cached_lms:
             return self._cached_lms[cache_key]
 
-        backend_conf = self.config.llm_backends[backend_name]
+        backend_conf = self.llm_backends[backend_name]
         kwargs: Dict[str, Any] = dict(backend_conf.extra_kwargs)
 
         # The role is not forwarded as request `metadata`: the Gemini API rejects that field as unknown.

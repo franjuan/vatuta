@@ -12,22 +12,24 @@ via configuration without code modifications.
 Vatuta's LLM subsystem consists of three core components:
 
 1. **Centralized Provider Manager (`LLMProviderManager`)**:
-   Responsible for backend instantiation, validation, caching, and mapping calls to `dspy.LM`.
+   Responsible for backend instantiation, validation, caching, and mapping calls to `dspy.LM` from the shared top-level
+   `llm_backends` registry.
 2. **Role-Based Pipeline Routing**:
-   Decouples query routing (`router_backend`) from response synthesis (`generator_backend`), enabling
-   optimized cost, latency, and reasoning power for each stage.
+   Decouples Policy Checker authoring (`policy.creation_backend`) and evaluation (`policy.evaluation_backend`), as well
+   as optional RAG query routing (`rag.router_backend`) and answer synthesis (`rag.generator_backend`), enabling
+   independent cost, latency, and reasoning tuning per stage.
 3. **Telemetry & Observability Callback (`VatutaMetricsLogger`)**:
    Standardized Prometheus metrics for invocation latency, prompt/completion token consumption, and call
    status across all providers.
 
 ```mermaid
 graph TD
-    YAML["config/vatuta.yaml / ~/.config/vatuta/config.yaml"] --> PM["LLMProviderManager"]
-    PM -->|validate_backends| PF["Pre-Flight Validation"]
-    PM -->|get_dspy_lm role=router| RLM["dspy.LM (Router)"]
-    PM -->|get_dspy_lm role=generator| GLM["dspy.LM (Generator)"]
+    YAML["config/vatuta.yaml / ~/.config/vatuta/config.yaml<br>(top-level llm_backends)"] --> PM["LLMProviderManager"]
+    PM -->|validate_backends| PF["Selective Pre-Flight Validation"]
+    PM -->|get_dspy_lm role=creation/evaluation| PLM["dspy.LM (Policy Checker)"]
+    PM -->|get_dspy_lm role=router/generator| RLM["dspy.LM (Optional RAG)"]
+    PLM --> PC["PolicyService"]
     RLM --> AG["RAG Agent"]
-    GLM --> AG
     PM -.->|VatutaMetricsLogger| PROM["Prometheus Metrics"]
 ```
 
@@ -35,23 +37,28 @@ graph TD
 
 ## Configuration Schema
 
-Configured under the `rag` section in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`):
+Backends are defined once in the shared top-level `llm_backends` section of `~/.config/vatuta/config.yaml` (or
+repo-local `config/vatuta.yaml`), and referenced by role under `policy` and (optionally) `rag`. Legacy
+`rag.llm_backends` configurations remain supported for backwards compatibility:
 
 ```yaml
-rag:
-  # Map of named backend configurations
-  llm_backends:
-    gemini_fast:
-      model: "google/gemini-2.5-flash"
-      temperature: 0.1
-      max_tokens: 1024
-    gemini_pro:
-      model: "google/gemini-2.5-pro"
-      temperature: 0.7
-      max_tokens: 4096
+# Shared LLM backend registry
+llm_backends:
+  gemini_flash:
+    model: "gemini/gemini-3.8-flash"
+    max_tokens: 1024
+  gemini_pro:
+    model: "gemini/gemini-3.1-pro-preview"
+    max_tokens: 4096
 
-  # Role assignments (must match keys defined in llm_backends)
-  router_backend: "gemini_fast"
+# Policy Checker role bindings
+policy:
+  creation_backend: "gemini_pro"
+  evaluation_backend: "gemini_flash"
+
+# Optional RAG role bindings (vatuta[rag] only)
+rag:
+  router_backend: "gemini_flash"
   generator_backend: "gemini_pro"
 ```
 
@@ -81,19 +88,21 @@ Examples:
 
 ## Role-Based Assignment
 
-Vatuta's RAG pipeline divides LLM operations into two primary roles:
+### Policy Checker Roles (`policy`)
 
-### 1. Router Backend (`router_backend`)
+- **Creation Backend (`policy.creation_backend`)**: Executes the 11-stage DSPy authoring and self-repair pipeline
+  (`vatuta policy create`). Recommended: reasoning-focused models (e.g., `gemini/gemini-3.1-pro-preview`).
+- **Evaluation Backend (`policy.evaluation_backend`)**: Executes guided 2-step `vatuta policy check` selection/parameter
+  extraction and correlated semantic criteria (`mode: llm`). Recommended: fast, low-latency models (e.g.,
+  `gemini/gemini-3.8-flash`).
 
-- **Responsibility**: Interprets user intent, applies metadata filters (dates, sources), and determines retrieval.
-- **Recommended Model**: Fast, cost-efficient models with low latency (e.g., `google/gemini-2.5-flash`).
+### Optional RAG Roles (`rag`)
 
-### 2. Generator Backend (`generator_backend`)
+- **Router Backend (`rag.router_backend`)**: Interprets user intent, applies metadata filters (dates, sources), and
+  drives ReAct tool routing.
+- **Generator Backend (`rag.generator_backend`)**: Synthesizes retrieved chunks into the final response.
 
-- **Responsibility**: Synthesizes retrieved chunks and formats the final structured response.
-- **Recommended Model**: Reasoning-focused models with high context capacity (e.g., `google/gemini-2.5-pro`).
-
-Both roles can reference the same backend if a single model is preferred.
+All roles can reference the same backend key in `llm_backends` when a single model is preferred.
 
 ---
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vatuta.mcp.config import MCPHttpConfig
-from vatuta.models.config import VatutaConfig
+from vatuta.models.config import LLMBackendConfig, VatutaConfig
 from vatuta.policy.config import PolicyConfig
 from vatuta.policy.doctor import run_policy_doctor
 
@@ -59,3 +59,17 @@ def test_doctor_warns_on_permissive_secrets_file(tmp_path: Path, monkeypatch: py
     sec_check = next(item for item in result.checks if item.id == "secrets_permissions")
     assert sec_check.status == "warning"
     assert "chmod 600" in (sec_check.remediation or "")
+
+
+def test_doctor_validates_top_level_llm_backends_without_rag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor validates policy roles against top-level `llm_backends` when `rag` is omitted."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    cfg = VatutaConfig(
+        llm_backends={"gemini_pro": LLMBackendConfig(model="gemini/gemini-3.1-pro-preview")},
+        policy=PolicyConfig(creation_backend="gemini_pro", evaluation_backend="gemini_pro"),
+    )
+
+    result = asyncio.run(run_policy_doctor(cfg, tmp_path / "c", tmp_path / "t"))
+
+    assert next(item for item in result.checks if item.id == "llm_creation").status == "ok"
+    assert next(item for item in result.checks if item.id == "llm_evaluation").status == "ok"

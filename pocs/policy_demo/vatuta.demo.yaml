@@ -1,12 +1,9 @@
 # Standalone configuration for the Policy Checker blog demo. Credentials live only in `.env`
 # (mapped to the container variable names by `pocs/policy_demo/env.sh`).
-rag:
-  llm_backends:
-    demo:
-      model: "openai/gpt-6-luna"
-      max_tokens: 32768
-  router_backend: "demo"
-  generator_backend: "demo"
+llm_backends:
+  demo:
+    model: "openai/gpt-6-luna"
+    max_tokens: 32768
 
 mcp_servers:
   github:
