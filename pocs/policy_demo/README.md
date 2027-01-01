@@ -85,3 +85,18 @@ Run from the repository root after `. pocs/policy_demo/env.sh`.
    Raw trace artifacts are written under `logs/policy_demo/{execution|construction}/<invocation_id>/`.
 
 Jira `jira_search` returns `total: -1`, so completeness rules rely on `$count(issues) < limit` for that call.
+
+## Agent Skill & Pre-Started HTTP MCP Simulation
+
+To run and record the same demo **without the `vatuta` CLI** (using `uv run` on the `vatuta-policy` PEP 723 scripts
+against pre-started `streamable_http` MCP containers and isolated XDG paths), follow [skill-demo.md](skill-demo.md)
+or run:
+
+```bash
+poetry build -f wheel
+./pocs/policy_demo/simulate_skill_demo.sh
+```
+
+This records 6 modular asciicast v2 terminal demos under `pocs/policy_demo/recordings/` (`sources`, `doctor`,
+`create`, `audit`, `trace`, and a live `Codex CLI` agent session) using [mcp_http_servers.sh](mcp_http_servers.sh)
+and [simulate_skill_demo.sh](simulate_skill_demo.sh).

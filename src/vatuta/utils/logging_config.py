@@ -100,6 +100,17 @@ class LoggerWriter(io.TextIOBase):
         return False
 
 
+def _redirect_root_stdout_to_stderr() -> None:
+    """Ensure root stream and Rich handlers write to stderr during policy commands."""
+    from rich.console import Console
+
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, RichHandler):
+            handler.console = Console(stderr=True)
+        elif isinstance(handler, logging.StreamHandler) and handler.stream is sys.stdout:
+            handler.setStream(sys.stderr)
+
+
 def setup_logging(config_path: Optional[str] = None, verbose: bool = False, policy: bool = False) -> None:
     """Configure Python logging using YAML dictConfig or basic fallback with Rich tracebacks.
 
@@ -107,7 +118,7 @@ def setup_logging(config_path: Optional[str] = None, verbose: bool = False, poli
         config_path (Optional[str]): Path to the YAML logging configuration file.
             Defaults to "config/logging.yaml".
         verbose (bool): If True, forces root and 'src' loggers to DEBUG level.
-        policy (bool): Route policy diagnostics to stderr without propagating them to stdout.
+        policy (bool): Route policy and root console diagnostics to stderr without polluting stdout.
     """
     target_path = Path(config_path) if config_path else Path("config/logging.yaml")
 
@@ -146,6 +157,8 @@ def setup_logging(config_path: Optional[str] = None, verbose: bool = False, poli
         # Also ensure console handlers allow DEBUG
         for handler in logging.getLogger().handlers:
             handler.setLevel(logging.DEBUG)
+    if policy:
+        _redirect_root_stdout_to_stderr()
     target = logging.getLogger("vatuta.policy")
     previous = [handler for handler in target.handlers if getattr(handler, "_vatuta_policy_handler", False)]
     for handler in previous:

@@ -9,12 +9,14 @@ from vatuta.utils.logging_config import LoggerWriter, setup_logging
 
 
 def test_policy_logs_use_stderr(capsys: Any) -> None:
-    """Policy diagnostics must not contaminate JSON on stdout."""
+    """Policy and third-party diagnostics must not contaminate JSON on stdout."""
     setup_logging(config_path="config/logging.yaml", policy=True)
     logging.getLogger("vatuta.policy.test").info("policy diagnostic")
+    logging.getLogger("mcp.client.streamable_http").info("Negotiated protocol version")
     captured = capsys.readouterr()
     assert "policy diagnostic" in captured.err
-    assert "policy diagnostic" not in captured.out
+    assert "Negotiated protocol version" in captured.err
+    assert captured.out == ""
 
 
 def test_logger_writer_single_line() -> None:
@@ -105,6 +107,8 @@ loggers:
     )
     setup_logging(config_path=str(config_file), policy=True)
     logging.getLogger("vatuta.policy.legacy_test").info("legacy policy diagnostic")
+    logging.getLogger("mcp.client.streamable_http").info("streamable http diagnostic")
     captured = capsys.readouterr()
     assert "legacy policy diagnostic" in captured.err
-    assert "legacy policy diagnostic" not in captured.out
+    assert "streamable http diagnostic" in captured.err
+    assert captured.out == ""

@@ -384,3 +384,13 @@ are configured:
 6. **Screenshot 6 — Auditable Sanitized Trace Inspection**:
    - Inspect the execution trace under `logs/policy_demo/<invocation_id>/` showing recorded MCP calls, completeness
      proofs, and Rule 3's semantic evaluation prompt/verdict correlation.
+
+### Alternative: Agent Skill (`vatuta-policy`), Pre-Started HTTP MCP & `asciinema` Capture
+
+To demonstrate the same scenario from an AI coding agent without installing the `vatuta` CLI or granting the agent
+access to `/var/run/docker.sock`, see [pocs/policy_demo/skill-demo.md](../../pocs/policy_demo/skill-demo.md).
+[pocs/policy_demo/mcp_http_servers.sh](../../pocs/policy_demo/mcp_http_servers.sh) pre-starts read-only
+`streamable_http` containers on loopback, and
+[pocs/policy_demo/simulate_skill_demo.sh](../../pocs/policy_demo/simulate_skill_demo.sh) executes `sources.py`,
+`doctor.py`, `create.py`, `query.py`, `execute.py`, `trace.py`, and a live `codex exec` agent session inside isolated
+XDG workspaces while recording 6 modular `.cast` terminal demos with `uvx asciinema`.
