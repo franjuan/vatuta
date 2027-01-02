@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import prometheus_client
 
-from src.sources.slack import DocumentUnit, SlackConfig, SlackSource
+from vatuta.sources.slack import DocumentUnit, SlackConfig, SlackSource
 
 
 def _get_metric_value(metric_name: str, labels: dict[str, str]) -> float:

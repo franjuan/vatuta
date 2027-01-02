@@ -1,6 +1,6 @@
 
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 import json
 
 def main():

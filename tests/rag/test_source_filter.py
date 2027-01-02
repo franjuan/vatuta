@@ -1,6 +1,6 @@
 """Tests for the SourceFilterTool."""
 
-from src.rag.tools.source_filter import SourceFilterTool
+from vatuta.rag.tools.source_filter import SourceFilterTool
 
 
 def test_source_filter_empty() -> None:

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from src.rag.tools.mcp import MCPToolWrapper
+from vatuta.rag.tools.mcp import MCPToolWrapper
 
 
 @pytest.fixture

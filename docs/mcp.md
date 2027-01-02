@@ -7,9 +7,11 @@ This document defines the architecture, security policy, and hardening guideline
 
 ## 1. Overview & Purpose
 
-- **Agent Tool Integration**: Vatuta integrates MCP servers as tools for ReAct agents across its various features.
-- **Docker Stdio Transport**: Integration is currently based on `stdin`/`stdout` communication with Docker images
-  loaded and managed directly by Vatuta.
+- **Agent Tool Integration**: Vatuta integrates MCP servers as tools for ReAct agents and Policy Checker evidence
+  collection across its features.
+- **Docker Stdio & Streamable HTTP Transports**: Supports both Vatuta-managed hardened Docker `stdio` containers
+  (`transport: docker_stdio`, default) and pre-running or remote **Streamable HTTP** servers
+  (`transport: streamable_http`) so agent hosts never need direct access to `/var/run/docker.sock`.
 
 ---
 
@@ -253,9 +255,9 @@ Prohibited parameters include:
 
 ## 7. Configuration Schema
 
-MCP servers are configured in `config/vatuta.yaml` under the top-level `mcp_servers` key. Each server entry is
-parsed into the `MCPContainerConfig` Pydantic model (`src/mcp/config.py`), which defines security policies,
-resource constraints, container arguments, volume mounts, and tool whitelists.
+MCP servers are configured in `~/.config/vatuta/config.yaml` (or repo-local `config/vatuta.yaml`) under the top-level
+`mcp_servers` key. Each server entry is parsed into a discriminated union of `MCPContainerConfig` (`docker_stdio`,
+default) or `MCPHttpConfig` (`streamable_http`) in `src/vatuta/mcp/config.py`.
 
 ### 7.1. YAML Configuration Example
 
@@ -381,6 +383,36 @@ Vatuta inspects `os.environ` for each listed variable name and forwards it safel
 | `nofile` | `str` | `"128:128"` | File descriptor ulimit configuration. |
 | `forbidden_exact_paths` | `set[str]` | Default set | Exact host paths forbidden from volume mounting. |
 | `forbidden_path_prefixes` | `tuple[str]` | Default tuple | Host path prefixes forbidden from volume mounting. |
+
+### 7.6. Streamable HTTP Transport (`MCPHttpConfig` — Pre-Running & Remote Servers)
+
+To avoid granting AI agents access to `/var/run/docker.sock` or exposing SaaS API tokens inside the agent shell,
+configure `transport: streamable_http` to connect to an already-running or remote MCP server:
+
+```yaml
+mcp_servers:
+  github_http:
+    transport: streamable_http
+    url: "http://127.0.0.1:8080/mcp"   # https:// required for remote hosts; http:// loopback-only
+    bearer_token_env: GITHUB_MCP_TOKEN   # environment variable name only (never literal secrets)
+    headers_from_env:
+      X-Tenant-Id: TENANT_ID_VAR
+    timeout_seconds: 60.0
+    allowed_tools:
+      - "^search_pull_requests$"
+      - "^list_commits$"
+```
+
+Security rules enforced by `MCPHttpConfig` and `check_launch_safeguards`:
+
+- **Scheme enforcement**: Remote servers must use `https://` with TLS verification enabled; plain `http://` is permitted
+  only on loopback hosts (`127.0.0.1`, `localhost`, `::1`). Embedded URL credentials (`user:pass@host`) are rejected.
+- **No literal secrets in YAML**: `bearer_token_env` and `headers_from_env` accept environment variable identifiers
+  only (`extra="forbid"` rejects inline `headers` or `token` fields).
+- **Mandatory tool allowlist**: Policy Checker requires an explicit `allowed_tools` regex list before connecting.
+
+When running MCP containers locally outside the agent (for example via Docker Compose bound to `127.0.0.1`), the host
+agent only needs network access to loopback/HTTPS and never touches `/var/run/docker.sock` or upstream SaaS tokens.
 
 ---
 

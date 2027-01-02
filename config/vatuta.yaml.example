@@ -1,25 +1,89 @@
-rag:
-  llm_backends:
-    gemini_flash:
-      model: "gemini/gemini-3.8-flash"
-      temperature: 0.2
-      max_tokens: 800
-      # top_p: 0.95
-      # api_base: null
-      # extra_kwargs: {}
-    gemini_pro:
-      model: "gemini/gemini-3.1-pro-preview"
-      temperature: 0.2
-      max_tokens: 2000
-      # top_p: 0.95
-      # api_base: null
-      # extra_kwargs: {}
+# ─── 1. Common parameters (shared LLM backends & MCP servers) ───
 
+llm_backends:
+  gemini_flash:
+    model: "gemini/gemini-3.8-flash"
+    # temperature is optional; Gemini 3.6+ deprecates it (ignored today, HTTP 400 in future models)
+    max_tokens: 800
+    # top_p: 0.95
+    # api_base: null
+    # extra_kwargs: {}
+  gemini_pro:
+    model: "gemini/gemini-3.1-pro-preview"
+    max_tokens: 2000
+    # top_p: 0.95
+    # api_base: null
+    # extra_kwargs: {}
+
+# Model Context Protocol (MCP) servers configuration
+# Supports hardened Docker stdio containers and pre-running Streamable HTTP endpoints (see docs/mcp.md).
+mcp_servers:
+  everything:
+    transport: docker_stdio
+    image: "mcp/everything"
+    auto_pull: true
+    allow_network: false
+    read_only: true
+    # Regex patterns to whitelist tools exposed to Vatuta
+    allowed_tools:
+      - "^add$"
+
+  wikipedia:
+    transport: docker_stdio
+    image: "mcp/wikipedia-mcp"
+    auto_pull: true
+    allow_network: true
+    read_only: true
+    args:
+      - "--language"
+      - "en"
+      - "--transport"
+      - "stdio"
+    env_passthrough:
+      - WIKIPEDIA_ACCESS_TOKEN
+    allowed_tools:
+      - "^search_wikipedia$"
+      - "^get_summary$"
+      - "^get_article$"
+    # Optional volume bind mounts (list of [host_path, container_path, "ro"]):
+    # mounts:
+    #   - ["/tmp/vatuta-mcp-data", "/workspace", "ro"]
+
+  # Example pre-running Streamable HTTP MCP server (no Docker socket required by the agent):
+  # github_http:
+  #   transport: streamable_http
+  #   url: "http://127.0.0.1:8080/mcp"   # https:// required for remote hosts; http:// loopback-only
+  #   bearer_token_env: GITHUB_MCP_TOKEN   # env var name only (never literal secrets)
+  #   allowed_tools:
+  #     - "^search_pull_requests$"
+  #     - "^list_commits$"
+
+# ─── 2. Policy Checker parameters (docs/policy-checker/design.md) ───
+# All keys are optional; defaults are shown.
+# Each evidence tool must be explicitly listed by name under its configured MCP server.
+policy:
+  # controls_directory: null               # defaults to ./.vatuta/controls, ./data/controls (legacy), or ~/.local/share/vatuta/controls
+  # trace_directory: null                  # defaults to ./.vatuta/traces, ./logs/policy (legacy), or ~/.local/state/vatuta/traces
+  creation_backend: "gemini_pro"           # llm_backends key for `policy create`
+  evaluation_backend: "gemini_flash"       # llm_backends key for `policy check` and `mode: llm` criteria
+  trial_attempts: 1                        # default live trial attempts at creation (0 = synthetic tests only)
+  authoring_max_retries: 2                 # stage-local compiler/test self-repair retries per authoring signature
+  discovery_max_queries: 5                 # bounded JSONata exploration queries per rule
+  discovery_max_output_bytes: 4096         # per-query output budget ([TRUNCATED] marker inside the budget)
+  check_max_filter_queries: 3              # guided `check` search queries before confirmation is required
+  check_max_output_bytes: 4096             # per-query output budget for guided `check`
+  # redact_prompt_samples: true            # redact sensitive prompt/response samples in traces (default: true)
+  # compiled_prompts_dir: null             # override compiled DSPy prompts dir (default: built-in)
+  # capture_eval_dir: null                 # opt-in directory for sanitized offline evaluation snapshots
+  evidence_tools: {}
+  # evidence_tools:
+  #   github_http: [search_pull_requests, list_commits]
+
+# ─── 3. RAG parameters (optional — only required for `vatuta[rag]` commands `update` and `ask`) ───
+
+rag:
   router_backend: "gemini_flash"
   generator_backend: "gemini_pro"
-
-entities_manager:
-  storage_path: "data/entities.json"
 
 qdrant:
   url: "http://localhost:6333"
@@ -31,6 +95,9 @@ qdrant:
   embeddings_normalize: true
   # sparse_vector_name: "sparse"
   sparse_embeddings_model: "Qdrant/bm25"
+
+entities_manager:
+  storage_path: "data/entities.json"
 
 sources:
   slack:
@@ -51,7 +118,7 @@ sources:
       # chunk_max_size_chars: 2000         # max characters per chunk (capped by embedding model limit)
       # chunk_max_messages: 20             # max messages per chunk
       # chunk_similarity_threshold: 0.15   # cosine similarity threshold for semantic splitting
-      chunk_embedding_model: "intfloat/multilingual-e5-small" # Used solely for semantic splitting, independent of Qdrant
+      chunk_embedding_model: "intfloat/multilingual-e5-small"
 
   jira:
     jira-main:
@@ -62,7 +129,7 @@ sources:
       # chunk_max_size_chars: 2000         # max characters per comment chunk (capped by embedding model limit)
       # chunk_max_comments: 10             # max comments per comment chunk
       # chunk_similarity_threshold: 0.15   # cosine similarity threshold for semantic splitting
-      chunk_embedding_model: "intfloat/multilingual-e5-small" # Used solely for semantic splitting, independent of Qdrant
+      chunk_embedding_model: "intfloat/multilingual-e5-small"
       # history_chunk_size: 20             # max history entries per history chunk
 
   confluence:
@@ -72,39 +139,3 @@ sources:
       spaces: ["SPACE1"]
       initial_lookback_days: 30
       # chunk_max_size_chars: 1000         # max characters per content chunk
-
-# Model Context Protocol (MCP) servers configuration
-# Each entry is executed in an isolated, hardened Docker stdio container.
-# For full security and architecture docs, see docs/mcp.md.
-mcp_servers:
-  everything:
-    image: "mcp/everything"
-    auto_pull: true
-    allow_network: false
-    read_only: true
-    # Regex patterns to whitelist tools exposed to the agent
-    allowed_tools:
-      - "^add$"
-
-  wikipedia:
-    image: "mcp/wikipedia-mcp"
-    auto_pull: true
-    allow_network: true
-    read_only: true
-    # Command-line arguments passed directly to the container executable binary
-    args:
-      - "--language"
-      - "en"
-      - "--transport"
-      - "stdio"
-    # Host environment variables passed through from host .env/environment
-    env_passthrough:
-      - WIKIPEDIA_ACCESS_TOKEN
-    # Whitelist specific tools exposed by the server
-    allowed_tools:
-      - "^search_wikipedia$"
-      - "^get_summary$"
-      - "^get_article$"
-    # Optional volume bind mounts (list of [host_path, container_path, "ro"]):
-    # mounts:
-    #   - ["/tmp/vatuta-mcp-data", "/workspace", "ro"]

@@ -7,7 +7,7 @@ update logic, and state structure.
 import unittest
 from datetime import datetime, timezone
 
-from src.sources.slack import SlackCheckpoint, SlackConfig
+from vatuta.sources.slack import SlackCheckpoint, SlackConfig
 
 
 class TestSlackCheckpoint(unittest.TestCase):

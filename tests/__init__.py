@@ -1,0 +1,1 @@
+"""Vatuta test package."""

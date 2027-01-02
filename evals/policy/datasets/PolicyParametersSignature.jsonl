@@ -1,0 +1,2 @@
+{"split": "train", "inputs": {"policy_text": "Every open MR in the GitLab project must have at least 1 approval.", "construction_context": "GitLab project acme/billing.", "tools": {"gitlab": ["list_merge_requests", "get_merge_request"]}}, "gold": {"expected_parameters": ["gitlab_project"]}}
+{"split": "val", "inputs": {"policy_text": "All Done Linear issues in the team must have an assignee.", "construction_context": "Linear team ENG.", "tools": {"linear": ["list_issues"]}}, "gold": {"expected_parameters": ["linear_team"]}}

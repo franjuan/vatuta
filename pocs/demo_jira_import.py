@@ -7,8 +7,8 @@ This script demonstrates how to use the JIRA importer and document manager.
 import os
 
 from pocs.jira_importer import JIRAImporter
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 
 def demo_jira_import():

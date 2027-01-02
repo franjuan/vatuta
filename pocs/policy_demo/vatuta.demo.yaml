@@ -1,0 +1,52 @@
+# Standalone configuration for the Policy Checker blog demo. Credentials live only in `.env`
+# (mapped to the container variable names by `pocs/policy_demo/env.sh`).
+llm_backends:
+  demo:
+    model: "openai/gpt-6-luna"
+    max_tokens: 32768
+
+mcp_servers:
+  github:
+    image: "ghcr.io/github/github-mcp-server@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"
+    auto_pull: false
+    allow_network: true
+    read_only: true
+    memory: "256m"
+    memory_swap: "256m"
+    pids_limit: 128
+    env_passthrough:
+      - GITHUB_PERSONAL_ACCESS_TOKEN
+      - GITHUB_READ_ONLY
+    allowed_tools:
+      - "^search_pull_requests$"
+      - "^list_commits$"
+
+  jira:
+    image: "ghcr.io/sooperset/mcp-atlassian@sha256:a62b1725c31ef2ac50074eb8b1dac88f9167fa56901b2dfa0a45414225e3431b"
+    auto_pull: false
+    allow_network: true
+    read_only: true
+    memory: "256m"
+    memory_swap: "256m"
+    pids_limit: 128
+    env_passthrough:
+      - JIRA_URL
+      - JIRA_USERNAME
+      - JIRA_API_TOKEN
+      - READ_ONLY_MODE
+    allowed_tools:
+      - "^jira_search$"
+
+policy:
+  creation_backend: "demo"
+  evaluation_backend: "demo"
+  controls_directory: "pocs/policy_demo/controls"
+  trace_directory: "logs/policy_demo"
+  capture_eval_dir: "logs/policy_eval_snapshots"
+  compiled_prompts_dir: "pocs/policy_demo/compiled"
+  trial_attempts: 1
+  authoring_max_retries: 2
+  redact_prompt_samples: false
+  evidence_tools:
+    github: [search_pull_requests, list_commits]
+    jira: [jira_search]

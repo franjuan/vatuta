@@ -1,0 +1,302 @@
+id: change-governance-demo-actionable-rollback-plan-for-high-priority-changes
+description: Every open, non-draft pull request linked to a High or Highest priority
+  Jira issue must include a concrete, actionable operational rollback or mitigation
+  procedure in its pull request description; placeholder notes such as “TBD” or “just
+  revert” do not satisfy the requirement.
+tags:
+- blog-demo
+- pull-request
+- rollback-plan
+- mitigation
+- high-priority
+- PAY
+source:
+  policy: change-governance-demo
+  rule: actionable-rollback-plan-for-high-priority-changes
+  excerpt: Every open non-draft pull request linked to a `High` or `Highest` priority
+    Jira issue must document a concrete, actionable operational rollback or mitigation
+    procedure in its pull request description (placeholder notes such as "TBD" or
+    "just revert" do not satisfy this requirement).
+parameters:
+  github_owner:
+    description: GitHub repository owner or organization.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$
+    construction_value: franjuan
+  github_repo:
+    description: GitHub repository name.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$
+    construction_value: vatuta-payments-demo
+  jira_project:
+    description: Jira project key used to scope issue references.
+    required: true
+    value_schema:
+      type: string
+      pattern: ^[A-Z][A-Z0-9]{1,9}$
+    construction_value: PAY
+evidence:
+- name: search_open_non_draft_pull_requests
+  server: github
+  tool: search_pull_requests
+  arguments:
+    owner:
+      parameter: github_owner
+    repo:
+      parameter: github_repo
+    query:
+      template: repo:{github_owner}/{github_repo} is:pr is:open draft:false
+    fields:
+      literal:
+      - number
+      - title
+      - body
+      - state
+      - draft
+      - html_url
+  complete_when: $type(data.items) = "array" and $type(data.total_count) = "number"
+    and $count(data.items) = data.total_count and data.incomplete_results = false
+    and arguments.query = ("repo:" & arguments.owner & "/" & arguments.repo & " is:pr
+    is:open draft:false") and $count($filter(data.items, function($x) { $type($x.number)
+    = "number" and $type($x.title) = "string" and $type($x.body) = "string" and $x.state
+    = "open" and $x.draft = false and $type($x.html_url) = "string" })) = $count(data.items)
+- name: search_high_priority_jira_issues
+  server: jira
+  tool: jira_search
+  arguments:
+    jql:
+      template: project = {jira_project} AND priority in (High, Highest)
+    fields:
+      literal: summary,priority
+    limit:
+      literal: 50
+  complete_when: '$type(data.issues) = "array" and $contains(arguments.jql, "project
+    = ") and $contains(arguments.jql, "priority in (High, Highest)") and ($exists(data.total)
+    and $type(data.total) = "number" and data.total >= 0 ? $count(data.issues) = data.total
+    : $count(data.issues) < arguments.limit) and $count($filter(data.issues, function($x)
+    { $type($x.key) = "string" and $type($x.summary) = "string" and $exists($x.priority)
+    })) = $count(data.issues)'
+selection: "(\n  $prs := evidence.search_open_non_draft_pull_requests.items;\n  $issues\
+  \ := evidence.search_high_priority_jira_issues.issues;\n  $project := parameters.jira_project;\n\
+  \  $reduce(\n    $prs,\n    function($acc, $pr) {\n      $append(\n        $acc,\n\
+  \        $map(\n          $filter(\n            $issues,\n            function($issue)\
+  \ {\n              $substringBefore($string($issue.key), \"-\") = $project\n   \
+  \           and $pr.state = \"open\"\n              and $pr.draft = false\n    \
+  \          and $contains(\n                $uppercase($string($pr.title) & \" \"\
+  \ & $string($pr.body)),\n                $uppercase($string($issue.key))\n     \
+  \         )\n            }\n          ),\n          function($issue) {\n       \
+  \     {\n              \"id\": $string($pr.number) & \":\" & $string($issue.key),\n\
+  \              \"descriptive_id\": \"PR #\" & $string($pr.number) & \" linked to\
+  \ \" & $string($issue.key),\n              \"number\": $pr.number,\n           \
+  \   \"title\": $pr.title,\n              \"body\": $pr.body,\n              \"state\"\
+  : $pr.state,\n              \"draft\": $pr.draft,\n              \"html_url\": $pr.html_url,\n\
+  \              \"jira_issue_key\": $issue.key,\n              \"jira_issue_summary\"\
+  : $issue.summary,\n              \"jira_priority\": $issue.priority\n          \
+  \  }\n          }\n        )\n      )\n    },\n    []\n  )\n)"
+criterion:
+  mode: llm
+  condition: For this open, non-draft pull request linked to a High or Highest priority
+    Jira issue, determine whether the pull request description contains a concrete,
+    actionable operational rollback or mitigation procedure. It must give specific
+    steps an operator could carry out in response to a failure, such as an explicit
+    rollback or mitigation action and relevant operational details. Generic statements
+    or placeholders such as “TBD” or “just revert” do not satisfy the requirement.
+  deterministic_insufficiency: Whether instructions form a concrete, actionable operational
+    procedure depends on their meaning and context and cannot be reliably determined
+    by checking for fixed text patterns alone.
+  subject_paths:
+  - /body
+  - /jira_priority
+  violation_message: Add a concrete, actionable operational rollback or mitigation
+    procedure to the pull request description; placeholders such as “TBD” or “just
+    revert” are insufficient.
+test_cases:
+  completeness_tests:
+  - description: 'Complete GitHub search: all three matching open, non-draft pull
+      requests are present and the result is not marked incomplete.'
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        items:
+        - number: 1
+          title: Update payment flow
+          body: 'Rollback: disable the new payment flag and verify transaction processing.'
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/1
+        - number: 2
+          title: Fix receipt handling
+          body: 'Mitigation: route affected requests to the previous handler.'
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/2
+        - number: 3
+          title: Improve payment retries
+          body: 'Rollback: restore the prior retry configuration.'
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/3
+        total_count: 3
+        incomplete_results: false
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: true
+  - description: 'Incomplete GitHub search: the returned item count does not match
+      total_count.'
+    evidence: search_open_non_draft_pull_requests
+    context:
+      data:
+        items:
+        - number: 1
+          title: Update payment flow
+          body: 'Rollback: disable the new payment flag and verify transaction processing.'
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/1
+        total_count: 2
+        incomplete_results: false
+      arguments:
+        owner: franjuan
+        repo: vatuta-payments-demo
+        query: repo:franjuan/vatuta-payments-demo is:pr is:open draft:false
+      response: {}
+    expected_complete: false
+  - description: 'Complete Jira search: the negative total sentinel is handled by
+      requiring fewer returned issues than the requested limit.'
+    evidence: search_high_priority_jira_issues
+    context:
+      data:
+        issues:
+        - key: PAY-1
+          summary: Payment processing update
+          priority:
+            name: High
+        total: -1
+        start_at: 0
+        max_results: 50
+      arguments:
+        jql: project = PAY AND priority in (High, Highest)
+        fields: summary,priority
+        limit: 50
+      response: {}
+    expected_complete: true
+  - description: 'Incomplete Jira search: with a negative total sentinel, the returned
+      issue count reaches the requested limit.'
+    evidence: search_high_priority_jira_issues
+    context:
+      data:
+        issues:
+        - key: PAY-1
+          summary: Payment processing update
+          priority:
+            name: High
+        - key: PAY-2
+          summary: Payment retry handling
+          priority:
+            name: Highest
+        total: -1
+        start_at: 0
+        max_results: 2
+      arguments:
+        jql: project = PAY AND priority in (High, Highest)
+        fields: summary,priority
+        limit: 2
+      response: {}
+    expected_complete: false
+  selection_tests:
+  - description: Select an open, non-draft PR linked to a high-priority PAY issue
+      regardless of whether its description satisfies the rollback-plan requirement.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items:
+        - number: 42
+          title: Deploy payment retry changes PAY-101
+          body: 'Rollback plan: TBD'
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/42
+      search_high_priority_jira_issues:
+        issues:
+        - id: '501'
+          key: PAY-101
+          summary: Update payment retry handling
+          priority: High
+    parameters:
+      jira_project: PAY
+    expected_subjects:
+    - id: 42:PAY-101
+      descriptive_id: 'PR #42 linked to PAY-101'
+      number: 42
+      title: Deploy payment retry changes PAY-101
+      body: 'Rollback plan: TBD'
+      state: open
+      draft: false
+      html_url: https://github.com/franjuan/vatuta-payments-demo/pull/42
+      jira_issue_key: PAY-101
+      jira_issue_summary: Update payment retry handling
+      jira_priority: High
+  - description: No applicable subject when an open non-draft PR has no reference
+      to a high-priority Jira issue.
+    mock_evidence:
+      search_open_non_draft_pull_requests:
+        items:
+        - number: 43
+          title: Improve payment logging
+          body: Adds structured logs.
+          state: open
+          draft: false
+          html_url: https://github.com/franjuan/vatuta-payments-demo/pull/43
+      search_high_priority_jira_issues:
+        issues:
+        - id: '502'
+          key: PAY-102
+          summary: Improve payment logging
+          priority: Highest
+    parameters:
+      jira_project: PAY
+    expected_outcome: NOT_APPLICABLE
+  criterion_tests:
+  - description: A specific rollback and verification procedure is documented.
+    subject:
+      id: 42:PAY-101
+      descriptive_id: 'PR #42 linked to PAY-101'
+      number: 42
+      title: Deploy payment retry changes PAY-101
+      body: 'Rollback plan: If payment failures exceed 2% for five minutes, disable
+        the `payment_retry_v2` feature flag in the production feature-flag console,
+        then redeploy the previous release tag `payments-2024.06.12`. Confirm the
+        rollback by checking that payment authorization success returns above 98%
+        in the dashboard and monitor error rates for 15 minutes.'
+      state: open
+      draft: false
+      html_url: https://github.com/franjuan/vatuta-payments-demo/pull/42
+      jira_issue_key: PAY-101
+      jira_issue_summary: Update payment retry handling
+      jira_priority: High
+    parameters: {}
+    expected_state: COMPLIANT
+  - description: The description contains only a placeholder and no actionable procedure.
+    subject:
+      id: 42:PAY-101
+      descriptive_id: 'PR #42 linked to PAY-101'
+      number: 42
+      title: Deploy payment retry changes PAY-101
+      body: 'Rollback plan: TBD'
+      state: open
+      draft: false
+      html_url: https://github.com/franjuan/vatuta-payments-demo/pull/42
+      jira_issue_key: PAY-101
+      jira_issue_summary: Update payment retry handling
+      jira_priority: High
+    parameters: {}
+    expected_state: NON_COMPLIANT
+creation_check:
+  trial: passed
+  criterion_executed: true

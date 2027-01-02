@@ -6,8 +6,8 @@ from pocs.bedrock_poc import main as bedrock_main
 from pocs.gitlab_importer import GitLabImporter
 from pocs.jira_importer import JIRAImporter
 from pocs.slack_importer import SlackImporter
-from src.models.config import ConfigLoader
-from src.rag.qdrant_manager import QdrantDocumentManager
+from vatuta.models.config import ConfigLoader
+from vatuta.rag.qdrant_manager import QdrantDocumentManager
 
 
 def main():

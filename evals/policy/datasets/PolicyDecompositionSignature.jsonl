@@ -1,0 +1,2 @@
+{"split": "train", "inputs": {"policy_text": "1. Every GitLab merge request must have at least one approval. 2. Every release tag must match semver vX.Y.Z.", "construction_context": "GitLab repository acme/billing."}, "gold": {"expected_rule_count": 2}}
+{"split": "val", "inputs": {"policy_text": "All Linear issues in Done state must have an assignee, and High priority issues must link a design doc.", "construction_context": "Linear team ENG."}, "gold": {"expected_rule_count": 2}}

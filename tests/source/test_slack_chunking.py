@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from src.sources.slack import DocumentUnit, SlackConfig, SlackSource
+from vatuta.sources.slack import DocumentUnit, SlackConfig, SlackSource
 
 
 class TestSlackChunking(unittest.TestCase):

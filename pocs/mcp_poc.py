@@ -6,7 +6,7 @@ privilege security controls and explicit pre-run image inspection.
 
 import asyncio
 
-from src.mcp import MCPContainerConfig, MCPServer
+from vatuta.mcp import MCPContainerConfig, MCPServer
 
 
 async def main() -> None:
